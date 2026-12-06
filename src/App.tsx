@@ -1,0 +1,392 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Shell } from './components/Shell';
+import { achlysApi, isTauriRuntime } from './lib/tauriBridge';
+import type {
+  AppSettings,
+  AuditLogEntry,
+  CockpitStatusPayload,
+  DatabaseHealthReport,
+  GameEntry,
+  NavPageId,
+  NewGameInput,
+  OverlaySettings,
+  ProtectedApp,
+  SafetyPolicySummary,
+  SessionLogEntry,
+  SystemMetricsSample,
+  UpdateGameProfileInput,
+} from './types/achlys';
+import { CockpitView } from './views/CockpitView';
+import { GameLibraryView } from './views/GameLibraryView';
+import { GamingModeView } from './views/GamingModeView';
+import { OverlaySettingsView } from './views/OverlaySettingsView';
+import { PerformanceMonitorView } from './views/PerformanceMonitorView';
+import { SettingsView } from './views/SettingsView';
+
+const PAGE_TITLES: Record<NavPageId, string> = {
+  cockpit: 'Cockpit | Achlys Mode',
+  library: 'Game Library | Achlys Mode',
+  'gaming-mode': 'Gaming Mode | Achlys Mode',
+  monitor: 'Performance Monitor | Achlys Mode',
+  overlay: 'Overlay Settings | Achlys Mode',
+  settings: 'Settings | Achlys Mode',
+};
+
+const FALLBACK_SETTINGS: AppSettings = {
+  theme: 'dark',
+  launchOnStartup: false,
+  defaultPerformanceProfile: 'Balanced',
+  defaultActivationMode: 'Manual',
+  refreshIntervalMs: 1000,
+  logLevel: 'info',
+  confirmBeforeCloseApps: true,
+  focusDndEnabled: true,
+};
+
+const FALLBACK_OVERLAY: OverlaySettings = {
+  globalEnabled: false,
+  position: 'top-right',
+  opacityPct: 90,
+  showCpu: true,
+  showRam: true,
+  showGpu: true,
+  showVram: false,
+  showTemp: false,
+  showFps: false,
+};
+
+function applyThemeToDocument(theme: 'dark' | 'light') {
+  document.documentElement.dataset.theme = theme;
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) {
+    meta.setAttribute('content', theme);
+  }
+  try {
+    localStorage.setItem('achlys-theme', theme);
+  } catch {
+    // Ignore storage errors in restricted webviews.
+  }
+}
+
+export function App() {
+  const [activePage, setActivePage] = useState<NavPageId>('cockpit');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [cockpit, setCockpit] = useState<CockpitStatusPayload | null>(null);
+  const [games, setGames] = useState<GameEntry[]>([]);
+  const [appSettings, setAppSettings] = useState<AppSettings>(FALLBACK_SETTINGS);
+  const [overlaySettings, setOverlaySettings] = useState<OverlaySettings>(FALLBACK_OVERLAY);
+  const [protectedApps, setProtectedApps] = useState<ProtectedApp[]>([]);
+  const [safetyPolicies, setSafetyPolicies] = useState<SafetyPolicySummary[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [sessionLogs, setSessionLogs] = useState<SessionLogEntry[]>([]);
+  const [dbHealth, setDbHealth] = useState<DatabaseHealthReport | null>(null);
+  const [metricsHistory, setMetricsHistory] = useState<SystemMetricsSample[]>([]);
+
+  const desktopRuntime = isTauriRuntime();
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [
+        cockpitRes,
+        gamesRes,
+        settingsRes,
+        overlayRes,
+        protectedRes,
+        policiesRes,
+        auditRes,
+        sessionsRes,
+        healthRes,
+        historyRes,
+      ] = await Promise.all([
+        achlysApi.getCockpitStatus(),
+        achlysApi.listGames(),
+        achlysApi.getAppSettings(),
+        achlysApi.getOverlaySettings(),
+        achlysApi.listProtectedApps(),
+        achlysApi.listSafetyPolicies(),
+        achlysApi.listAuditLogs(50),
+        achlysApi.listSessionLogs(50),
+        achlysApi.getDatabaseHealth(),
+        achlysApi.getMetricsHistory(60),
+      ]);
+
+      setCockpit(cockpitRes);
+      setGames(gamesRes);
+      setAppSettings(settingsRes);
+      applyThemeToDocument(settingsRes.theme);
+      setOverlaySettings(overlayRes);
+      setProtectedApps(protectedRes);
+      setSafetyPolicies(policiesRes);
+      setAuditLogs(auditRes);
+      setSessionLogs(sessionsRes);
+      setDbHealth(healthRes);
+      setMetricsHistory(historyRes);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    document.title = PAGE_TITLES[activePage];
+  }, [activePage]);
+
+  useEffect(() => {
+    if (!desktopRuntime) return;
+    const interval = Math.max(500, appSettings.refreshIntervalMs);
+    const id = window.setInterval(async () => {
+      try {
+        const [cockpitRes, history, sessionsRes] = await Promise.all([
+          achlysApi.pollRuntimeTick(),
+          achlysApi.getMetricsHistory(60),
+          achlysApi.listSessionLogs(50),
+        ]);
+        setCockpit(cockpitRes);
+        setMetricsHistory(history);
+        setSessionLogs(sessionsRes);
+      } catch {
+        // Sensor/process polling errors stay non-fatal and surface via UI fallback text.
+      }
+    }, interval);
+    return () => window.clearInterval(id);
+  }, [desktopRuntime, appSettings.refreshIntervalMs]);
+
+  async function refreshAuxiliaryLogs() {
+    const [cockpitRes, auditRes, sessionsRes] = await Promise.all([
+      achlysApi.getCockpitStatus(),
+      achlysApi.listAuditLogs(50),
+      achlysApi.listSessionLogs(50),
+    ]);
+    setCockpit(cockpitRes);
+    setAuditLogs(auditRes);
+    setSessionLogs(sessionsRes);
+  }
+
+  async function handleUpdateSettings(next: AppSettings) {
+    setAppSettings(next);
+    const saved = await achlysApi.updateAppSettings(next);
+    setAppSettings(saved);
+    applyThemeToDocument(saved.theme);
+    await refreshAuxiliaryLogs();
+  }
+
+  function handleToggleTheme() {
+    const nextTheme = appSettings.theme === 'dark' ? 'light' : 'dark';
+    void handleUpdateSettings({ ...appSettings, theme: nextTheme });
+  }
+
+  async function handleToggleGamingMode(activate: boolean, gameId: string | null) {
+    const updated = await achlysApi.setGamingModeManual(activate, gameId);
+    setCockpit(updated);
+    const [auditRes, sessionsRes] = await Promise.all([
+      achlysApi.listAuditLogs(50),
+      achlysApi.listSessionLogs(50),
+    ]);
+    setAuditLogs(auditRes);
+    setSessionLogs(sessionsRes);
+  }
+
+  async function handleSuspend() {
+    const updated = await achlysApi.suspendGamingMode();
+    setCockpit(updated);
+    setAuditLogs(await achlysApi.listAuditLogs(50));
+  }
+
+  async function handleResume() {
+    const updated = await achlysApi.resumeGamingMode();
+    setCockpit(updated);
+    setAuditLogs(await achlysApi.listAuditLogs(50));
+  }
+
+  async function handleRespondHybrid(gameId: string, approve: boolean) {
+    const updated = await achlysApi.respondHybridDetection(gameId, approve);
+    setCockpit(updated);
+    setAuditLogs(await achlysApi.listAuditLogs(50));
+  }
+
+  async function handleAddGame(input: NewGameInput) {
+    await achlysApi.addGame(input);
+    const [gamesRes, auditRes] = await Promise.all([
+      achlysApi.listGames(),
+      achlysApi.listAuditLogs(50),
+    ]);
+    setGames(gamesRes);
+    setAuditLogs(auditRes);
+  }
+
+  async function handleUpdateGameProfile(input: UpdateGameProfileInput) {
+    await achlysApi.updateGameProfile(input);
+    const [gamesRes, cockpitRes, auditRes] = await Promise.all([
+      achlysApi.listGames(),
+      achlysApi.getCockpitStatus(),
+      achlysApi.listAuditLogs(50),
+    ]);
+    setGames(gamesRes);
+    setCockpit(cockpitRes);
+    setAuditLogs(auditRes);
+  }
+
+  async function handleRemoveGame(gameId: string) {
+    await achlysApi.removeGame(gameId);
+    const [gamesRes, cockpitRes, auditRes] = await Promise.all([
+      achlysApi.listGames(),
+      achlysApi.getCockpitStatus(),
+      achlysApi.listAuditLogs(50),
+    ]);
+    setGames(gamesRes);
+    setCockpit(cockpitRes);
+    setAuditLogs(auditRes);
+  }
+
+  async function handleLaunchAndActivate(gameId: string) {
+    const updated = await achlysApi.launchGameAndActivate(gameId);
+    setCockpit(updated);
+    setAuditLogs(await achlysApi.listAuditLogs(50));
+    setActivePage('cockpit');
+  }
+
+  async function handleAddProtectedApp(processName: string, displayName: string) {
+    await achlysApi.addProtectedApp(processName, displayName);
+    const [apps, cockpitRes, auditRes] = await Promise.all([
+      achlysApi.listProtectedApps(),
+      achlysApi.getCockpitStatus(),
+      achlysApi.listAuditLogs(50),
+    ]);
+    setProtectedApps(apps);
+    setCockpit(cockpitRes);
+    setAuditLogs(auditRes);
+  }
+
+  async function handleRemoveProtectedApp(id: string) {
+    await achlysApi.removeProtectedApp(id);
+    const [apps, cockpitRes, auditRes] = await Promise.all([
+      achlysApi.listProtectedApps(),
+      achlysApi.getCockpitStatus(),
+      achlysApi.listAuditLogs(50),
+    ]);
+    setProtectedApps(apps);
+    setCockpit(cockpitRes);
+    setAuditLogs(auditRes);
+  }
+
+  async function handleUpdateOverlay(next: OverlaySettings) {
+    setOverlaySettings(next);
+    const saved = await achlysApi.updateOverlaySettings(next);
+    setOverlaySettings(saved);
+    const [cockpitRes, auditRes] = await Promise.all([
+      achlysApi.getCockpitStatus(),
+      achlysApi.listAuditLogs(50),
+    ]);
+    setCockpit(cockpitRes);
+    setAuditLogs(auditRes);
+  }
+
+  async function handleBackupDatabase() {
+    const path = await achlysApi.backupDatabase();
+    const [healthRes, auditRes] = await Promise.all([
+      achlysApi.getDatabaseHealth(),
+      achlysApi.listAuditLogs(50),
+    ]);
+    setDbHealth(healthRes);
+    setAuditLogs(auditRes);
+    return path;
+  }
+
+  async function handleResetConfiguration() {
+    await achlysApi.resetConfiguration();
+    await loadAll();
+  }
+
+  return (
+    <Shell
+      activePage={activePage}
+      onNavigate={setActivePage}
+      theme={appSettings.theme}
+      onToggleTheme={handleToggleTheme}
+      isDesktopRuntime={desktopRuntime}
+    >
+      {activePage === 'cockpit' && (
+        <CockpitView
+          status={cockpit}
+          games={games}
+          loading={loading}
+          error={error}
+          onRetry={loadAll}
+          onToggleGamingMode={handleToggleGamingMode}
+          onSuspend={handleSuspend}
+          onResume={handleResume}
+          onRespondHybrid={handleRespondHybrid}
+          onNavigate={setActivePage}
+        />
+      )}
+
+      {activePage === 'library' && (
+        <GameLibraryView
+          games={games}
+          detectedGame={cockpit?.detectedGame ?? null}
+          activeGameId={cockpit?.activeGame?.id ?? null}
+          loading={loading}
+          onAddGame={handleAddGame}
+          onUpdateGameProfile={handleUpdateGameProfile}
+          onRemoveGame={handleRemoveGame}
+          onLaunchAndActivate={handleLaunchAndActivate}
+        />
+      )}
+
+      {activePage === 'gaming-mode' && (
+        <GamingModeView
+          settings={appSettings}
+          protectedApps={protectedApps}
+          snapshots={cockpit?.pendingRecoverySnapshots ?? []}
+          onUpdateSettings={handleUpdateSettings}
+          onAddProtectedApp={handleAddProtectedApp}
+          onRemoveProtectedApp={handleRemoveProtectedApp}
+        />
+      )}
+
+      {activePage === 'monitor' && (
+        <PerformanceMonitorView
+          latest={cockpit?.latestMetrics ?? null}
+          history={metricsHistory}
+          sessions={sessionLogs}
+          loading={loading}
+        />
+      )}
+
+      {activePage === 'overlay' && (
+        <OverlaySettingsView
+          settings={overlaySettings}
+          games={games}
+          activeSafetyTier={cockpit?.activeSafetyTier ?? 'Standard'}
+          onUpdate={handleUpdateOverlay}
+          onUpdateGameProfile={handleUpdateGameProfile}
+        />
+      )}
+
+      {activePage === 'settings' && (
+        <SettingsView
+          settings={appSettings}
+          dbHealth={dbHealth}
+          safetyPolicies={safetyPolicies}
+          auditLogs={auditLogs}
+          onUpdateSettings={handleUpdateSettings}
+          onToggleTheme={handleToggleTheme}
+          onBackupDatabase={handleBackupDatabase}
+          onRefreshHealth={async () => setDbHealth(await achlysApi.getDatabaseHealth())}
+          onResetConfiguration={handleResetConfiguration}
+        />
+      )}
+    </Shell>
+  );
+}
+
+export default App;
