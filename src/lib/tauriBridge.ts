@@ -13,6 +13,7 @@ import type {
   NewGameInput,
   OverlaySettings,
   OverlayStatus,
+  OverlayWindowPayload,
   ProtectedApp,
   RecoveryReportItem,
   SafetyPolicySummary,
@@ -158,11 +159,19 @@ function appendPreviewAudit(
 function resolvePreviewOverlayStatus(
   tier: SafetyTier,
   overlay: OverlaySettings,
-  override?: string
+  override?: string,
+  gamingState: GamingModeState = 'Inactive'
 ): OverlayStatus {
   if (!overlay.globalEnabled) return 'Disabled';
   if (override === 'ForceOff') return 'Disabled';
   if (tier === 'Competitive' || tier === 'Unknown') return 'BlockedBySafety';
+  if (
+    gamingState === 'Suspended' ||
+    gamingState === 'Preparing' ||
+    gamingState === 'Restoring'
+  ) {
+    return 'TemporarilySuspended';
+  }
   return 'Enabled';
 }
 
@@ -228,7 +237,8 @@ function buildPreviewCockpit(store: PreviewStore): CockpitStatusPayload {
     overlayStatus: resolvePreviewOverlayStatus(
       tier,
       store.overlaySettings,
-      activeGame?.overlayOverride
+      activeGame?.overlayOverride,
+      store.gamingModeState
     ),
     pendingRecoverySnapshots: [],
     latestMetrics: unavailableMetricsSample(),
@@ -731,6 +741,25 @@ export const achlysApi = {
       return invoke<RecoveryReportItem[]>('restore_pending_snapshots');
     }
     return [];
+  },
+
+  async getOverlayWindowState(): Promise<OverlayWindowPayload> {
+    if (isTauriRuntime()) {
+      const payload = await invoke<OverlayWindowPayload>('get_overlay_window_state');
+      return {
+        ...payload,
+        metrics: { ...payload.metrics, desktopRuntimeAvailable: true },
+      };
+    }
+    const store = readPreviewStore();
+    const cockpit = buildPreviewCockpit(store);
+    return {
+      status: cockpit.overlayStatus,
+      settings: store.overlaySettings,
+      metrics: cockpit.latestMetrics,
+      activeGameName: cockpit.activeGame?.displayName ?? null,
+      safetyTier: cockpit.activeSafetyTier,
+    };
   },
 
   async dismissPendingSnapshots(): Promise<void> {

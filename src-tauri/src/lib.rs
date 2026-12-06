@@ -4,6 +4,7 @@ mod detection;
 mod models;
 mod monitor;
 mod optimizer;
+mod overlay;
 mod recovery;
 mod safety;
 mod session;
@@ -12,7 +13,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
 
-use tauri::State;
+use tauri::{AppHandle, State};
 use tracing_subscriber::EnvFilter;
 
 use crate::background::BackgroundAppManager;
@@ -21,9 +22,9 @@ use crate::detection::GameDetectionEngine;
 use crate::models::{
     ActivationMode, AppSettings, AuditLogEntry, BackgroundProcessItem, CockpitStatusPayload,
     DatabaseHealthReport, DetectedGameInfo, ExecutableInspection, GameEntry, GamingModeState,
-    GracefulCloseOutcome, NewGameInput, OverlaySettings, PerformanceProfile, ProtectedApp,
-    RecoveryReportItem, SafetyPolicySummary, SafetyTier, SessionLogEntry, SystemMetricsSample,
-    UpdateGameProfileInput,
+    GracefulCloseOutcome, NewGameInput, OverlaySettings, OverlayWindowPayload, PerformanceProfile,
+    ProtectedApp, RecoveryReportItem, SafetyPolicySummary, SafetyTier, SessionLogEntry,
+    SystemMetricsSample, UpdateGameProfileInput,
 };
 use crate::monitor::PerformanceMonitoringEngine;
 use crate::optimizer::OptimizationExecutionEngine;
@@ -99,6 +100,46 @@ fn restore_session_snapshots(state: &AppState, session_id: Option<&str>) -> Vec<
     reports
 }
 
+fn build_overlay_payload(state: &AppState) -> Result<OverlayWindowPayload, String> {
+    let runtime = state
+        .runtime
+        .lock()
+        .map_err(|_| "Runtime lock poisoned".to_string())?;
+    let games = state.db.list_games().map_err(|e| e.to_string())?;
+    let active_game = runtime
+        .session
+        .active_game_id
+        .as_ref()
+        .and_then(|id| games.iter().find(|g| &g.id == id).cloned());
+
+    let tier = active_game
+        .as_ref()
+        .map(|g| g.safety_tier)
+        .unwrap_or(SafetyTier::Standard);
+    let settings = state.db.get_overlay_settings().map_err(|e| e.to_string())?;
+    let status = state.safety.resolve_overlay_status(
+        tier,
+        &settings,
+        active_game.as_ref().map(|g| g.overlay_override.as_str()),
+        runtime.session.state,
+    );
+    let metrics = state.monitor.sample_now();
+
+    Ok(OverlayWindowPayload {
+        status,
+        settings,
+        metrics,
+        active_game_name: active_game.map(|g| g.display_name),
+        safety_tier: tier,
+    })
+}
+
+fn sync_overlay_from_state(app: &AppHandle, state: &AppState) {
+    if let Ok(payload) = build_overlay_payload(state) {
+        overlay::sync_overlay_window(app, payload.status, &payload.settings, &payload);
+    }
+}
+
 fn build_cockpit_payload(state: &AppState) -> Result<CockpitStatusPayload, String> {
     let runtime = state
         .runtime
@@ -122,6 +163,7 @@ fn build_cockpit_payload(state: &AppState) -> Result<CockpitStatusPayload, Strin
         active_safety_tier,
         &overlay_settings,
         overlay_override,
+        runtime.session.state,
     );
 
     let pending_hybrid_game = if runtime.session.state == GamingModeState::Inactive
@@ -184,7 +226,15 @@ fn get_cockpit_status(state: State<'_, AppState>) -> Result<CockpitStatusPayload
 }
 
 #[tauri::command]
-fn poll_runtime_tick(state: State<'_, AppState>) -> Result<CockpitStatusPayload, String> {
+fn get_overlay_window_state(state: State<'_, AppState>) -> Result<OverlayWindowPayload, String> {
+    build_overlay_payload(&state)
+}
+
+#[tauri::command]
+fn poll_runtime_tick(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<CockpitStatusPayload, String> {
     let sample = state.monitor.sample_now();
     let games = state.db.list_games().map_err(|e| e.to_string())?;
     let app_settings = state.db.get_app_settings().map_err(|e| e.to_string())?;
@@ -195,9 +245,7 @@ fn poll_runtime_tick(state: State<'_, AppState>) -> Result<CockpitStatusPayload,
             .runtime
             .lock()
             .map_err(|_| "Runtime lock poisoned".to_string())?;
-        runtime
-            .session
-            .record_metric_sample(sample.cpu_usage_pct, sample.ram_usage_pct);
+        runtime.session.record_sample(&sample);
         runtime.session.tracked_pid
     };
 
@@ -301,6 +349,7 @@ fn poll_runtime_tick(state: State<'_, AppState>) -> Result<CockpitStatusPayload,
         );
     }
 
+    sync_overlay_from_state(&app, &state);
     build_cockpit_payload(&state)
 }
 
@@ -337,13 +386,16 @@ fn get_overlay_settings(state: State<'_, AppState>) -> Result<OverlaySettings, S
 
 #[tauri::command]
 fn update_overlay_settings(
+    app: AppHandle,
     state: State<'_, AppState>,
     settings: OverlaySettings,
 ) -> Result<OverlaySettings, String> {
-    state
+    let saved = state
         .db
         .update_overlay_settings(&settings)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    sync_overlay_from_state(&app, &state);
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -363,22 +415,32 @@ fn add_game(state: State<'_, AppState>, input: NewGameInput) -> Result<GameEntry
 
 #[tauri::command]
 fn update_game_profile(
+    app: AppHandle,
     state: State<'_, AppState>,
     input: UpdateGameProfileInput,
 ) -> Result<GameEntry, String> {
-    state
+    let updated = state
         .db
         .update_game_profile(&input)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    sync_overlay_from_state(&app, &state);
+    Ok(updated)
 }
 
 #[tauri::command]
-fn remove_game(state: State<'_, AppState>, game_id: String) -> Result<(), String> {
-    state.db.remove_game(&game_id).map_err(|e| e.to_string())
+fn remove_game(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    game_id: String,
+) -> Result<(), String> {
+    state.db.remove_game(&game_id).map_err(|e| e.to_string())?;
+    sync_overlay_from_state(&app, &state);
+    Ok(())
 }
 
 #[tauri::command]
 fn launch_game_and_activate(
+    app: AppHandle,
     state: State<'_, AppState>,
     game_id: String,
 ) -> Result<CockpitStatusPayload, String> {
@@ -424,6 +486,7 @@ fn launch_game_and_activate(
                 Some("Error"),
                 &err_msg,
             );
+            sync_overlay_from_state(&app, &state);
             return Err(err_msg);
         }
     };
@@ -488,11 +551,13 @@ fn launch_game_and_activate(
         )
         .map_err(|e| e.to_string())?;
 
+    sync_overlay_from_state(&app, &state);
     build_cockpit_payload(&state)
 }
 
 #[tauri::command]
 fn set_gaming_mode_manual(
+    app: AppHandle,
     state: State<'_, AppState>,
     activate: bool,
     game_id: Option<String>,
@@ -602,11 +667,15 @@ fn set_gaming_mode_manual(
             .map_err(|e| e.to_string())?;
     }
 
+    sync_overlay_from_state(&app, &state);
     build_cockpit_payload(&state)
 }
 
 #[tauri::command]
-fn suspend_gaming_mode(state: State<'_, AppState>) -> Result<CockpitStatusPayload, String> {
+fn suspend_gaming_mode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<CockpitStatusPayload, String> {
     {
         let mut runtime = state
             .runtime
@@ -625,11 +694,15 @@ fn suspend_gaming_mode(state: State<'_, AppState>) -> Result<CockpitStatusPayloa
             "Session paused by user",
         )
         .map_err(|e| e.to_string())?;
+    sync_overlay_from_state(&app, &state);
     build_cockpit_payload(&state)
 }
 
 #[tauri::command]
-fn resume_gaming_mode(state: State<'_, AppState>) -> Result<CockpitStatusPayload, String> {
+fn resume_gaming_mode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<CockpitStatusPayload, String> {
     {
         let mut runtime = state
             .runtime
@@ -648,11 +721,13 @@ fn resume_gaming_mode(state: State<'_, AppState>) -> Result<CockpitStatusPayload
             "Session resumed by user",
         )
         .map_err(|e| e.to_string())?;
+    sync_overlay_from_state(&app, &state);
     build_cockpit_payload(&state)
 }
 
 #[tauri::command]
 fn respond_hybrid_detection(
+    app: AppHandle,
     state: State<'_, AppState>,
     game_id: String,
     approve: bool,
@@ -676,7 +751,7 @@ fn respond_hybrid_detection(
         return build_cockpit_payload(&state);
     }
 
-    set_gaming_mode_manual(state, true, Some(game_id))
+    set_gaming_mode_manual(app, state, true, Some(game_id))
 }
 
 #[tauri::command]
@@ -809,8 +884,10 @@ fn backup_database(state: State<'_, AppState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn reset_configuration(state: State<'_, AppState>) -> Result<(), String> {
-    state.db.reset_configuration().map_err(|e| e.to_string())
+fn reset_configuration(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.db.reset_configuration().map_err(|e| e.to_string())?;
+    sync_overlay_from_state(&app, &state);
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -837,6 +914,7 @@ pub fn run() {
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![
             get_cockpit_status,
+            get_overlay_window_state,
             poll_runtime_tick,
             sample_system_metrics,
             get_metrics_history,

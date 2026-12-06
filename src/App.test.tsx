@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { ExternalOverlayWindow } from './views/ExternalOverlayWindow';
 
 describe('Achlys Mode Phase 2 UI', () => {
   it('renders Cockpit in dark mode by default and toggles to light mode', async () => {
@@ -47,8 +48,22 @@ describe('Achlys Mode Phase 2 UI', () => {
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Performance Monitor' })[0]);
     await waitFor(() => {
-      expect(screen.getByText('System Profile')).toBeTruthy();
+      expect(screen.getByRole('rowheader', { name: 'System Profile' })).toBeTruthy();
+      expect(screen.getByText(/1 session\(s\) recorded/i)).toBeTruthy();
     });
+
+    // Verify Performance Report JSON export triggers cleanly
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:mock-report');
+    URL.revokeObjectURL = vi.fn();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /Export Report \(JSON\)/i }));
+      expect(screen.getByText(/Exported 1 recorded session\(s\) as JSON/i)).toBeTruthy();
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
   });
 
   it('inspects .exe path, edits a game profile, and updates per-game overlay overrides', async () => {
@@ -196,6 +211,14 @@ describe('Achlys Mode Phase 2 UI', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Configuration reset to defaults/i)).toBeTruthy();
+    });
+  });
+
+  it('renders ExternalOverlayWindow safely when overlay is disabled by default', async () => {
+    render(<ExternalOverlayWindow />);
+    await waitFor(() => {
+      expect(screen.getByText('ACHLYS OVERLAY')).toBeTruthy();
+      expect(screen.getByText(/Overlay hidden \(Disabled\)/i)).toBeTruthy();
     });
   });
 });

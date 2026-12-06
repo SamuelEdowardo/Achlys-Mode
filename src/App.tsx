@@ -399,6 +399,7 @@ export function App() {
           latest={cockpit?.latestMetrics ?? null}
           history={metricsHistory}
           sessions={sessionLogs}
+          games={games}
           loading={loading}
         />
       )}

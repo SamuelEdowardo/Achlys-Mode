@@ -202,6 +202,14 @@ export interface RecoveryReportItem {
   detail: string;
 }
 
+export interface OverlayWindowPayload {
+  status: OverlayStatus;
+  settings: OverlaySettings;
+  metrics: SystemMetricsSample;
+  activeGameName: string | null;
+  safetyTier: SafetyTier;
+}
+
 export interface CockpitStatusPayload {
   gamingModeState: GamingModeState;
   activeGame: GameEntry | null;

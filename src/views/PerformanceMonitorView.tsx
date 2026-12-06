@@ -1,9 +1,11 @@
-import type { SessionLogEntry, SystemMetricsSample } from '../types/achlys';
+import { useState } from 'react';
+import type { GameEntry, SessionLogEntry, SystemMetricsSample } from '../types/achlys';
 
 interface PerformanceMonitorViewProps {
   latest: SystemMetricsSample | null;
   history: SystemMetricsSample[];
   sessions: SessionLogEntry[];
+  games: GameEntry[];
   loading: boolean;
 }
 
@@ -34,28 +36,77 @@ function formatDuration(totalSeconds: number): string {
   return `${secs}s`;
 }
 
+function formatGiB(bytes: number | null): string {
+  if (bytes === null) return 'Sensor unavailable';
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
+}
+
 export function PerformanceMonitorView({
   latest,
   history,
   sessions,
+  games,
   loading,
 }: PerformanceMonitorViewProps) {
-  const hasRealSeries =
+  const [selectedGameFilter, setSelectedGameFilter] = useState<string>('ALL');
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
+
+  const hasCpuSeries =
     history.length >= 2 && history.some((sample) => sample.cpuUsagePct !== null);
-  const cpuLine = hasRealSeries
+  const cpuLine = hasCpuSeries
     ? buildPolylinePoints(
         history.map((h) => h.cpuUsagePct),
         600,
         150
       )
     : '';
-  const ramLine = hasRealSeries
+  const ramLine = hasCpuSeries
     ? buildPolylinePoints(
         history.map((h) => h.ramUsagePct),
         600,
         150
       )
     : '';
+
+  const hasGpuSeries =
+    history.length >= 2 && history.some((sample) => sample.gpuUsagePct !== null);
+  const gpuLine = hasGpuSeries
+    ? buildPolylinePoints(
+        history.map((h) => h.gpuUsagePct),
+        600,
+        120
+      )
+    : '';
+
+  const filteredSessions = sessions.filter((s) =>
+    selectedGameFilter === 'ALL' ? true : s.gameName === selectedGameFilter
+  );
+
+  const uniqueLoggedGames = Array.from(
+    new Set([...games.map((g) => g.displayName), ...sessions.map((s) => s.gameName)])
+  );
+
+  const totalPlaySeconds = filteredSessions.reduce((acc, s) => acc + s.durationSeconds, 0);
+
+  function handleExportReport() {
+    const report = {
+      exportedAt: new Date().toISOString(),
+      filter: selectedGameFilter,
+      sessionCount: filteredSessions.length,
+      totalRecordedSeconds: totalPlaySeconds,
+      sessions: filteredSessions,
+    };
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `achlys-performance-report-${Date.now()}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    setExportStatus(`Exported ${filteredSessions.length} recorded session(s) as JSON.`);
+  }
 
   return (
     <>
@@ -67,7 +118,7 @@ export function PerformanceMonitorView({
           Performance Monitor
         </h1>
         <p className="m-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
-          In-memory telemetry ring buffer; high-frequency samples are never written to SQLite every second.
+          In-memory telemetry ring buffer and SQLite session summaries. High-frequency samples are never written to SQLite every second.
         </p>
       </div>
 
@@ -88,7 +139,7 @@ export function PerformanceMonitorView({
           <p className="m-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
             Initializing local sensor stream...
           </p>
-        ) : hasRealSeries ? (
+        ) : hasCpuSeries ? (
           <div className="flex flex-col gap-2">
             <svg
               role="img"
@@ -104,18 +155,8 @@ export function PerformanceMonitorView({
               <line x1="0" y1="38" x2="600" y2="38" stroke="var(--border-subtle)" strokeWidth="1" />
               <line x1="0" y1="75" x2="600" y2="75" stroke="var(--border-subtle)" strokeWidth="1" />
               <line x1="0" y1="112" x2="600" y2="112" stroke="var(--border-subtle)" strokeWidth="1" />
-              <polyline
-                fill="none"
-                stroke="var(--accent-text)"
-                strokeWidth="2"
-                points={cpuLine}
-              />
-              <polyline
-                fill="none"
-                stroke="var(--status-safe-fg)"
-                strokeWidth="2"
-                points={ramLine}
-              />
+              <polyline fill="none" stroke="var(--accent-text)" strokeWidth="2" points={cpuLine} />
+              <polyline fill="none" stroke="var(--status-safe-fg)" strokeWidth="2" points={ramLine} />
             </svg>
             <div className="flex flex-wrap gap-4 text-xs" style={{ color: 'var(--text-secondary)' }}>
               <span className="inline-flex items-center gap-1.5">
@@ -145,27 +186,64 @@ export function PerformanceMonitorView({
         )}
       </section>
 
-      {/* Honest P1/P2 Sensor Fallbacks */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <section aria-labelledby="gpu-vram-heading" className="surface-panel p-4 flex flex-col gap-1.5">
-          <h2 id="gpu-vram-heading" className="m-0 text-sm font-semibold">
+      {/* Chart 2: GPU load and VRAM allocation */}
+      <section aria-labelledby="gpu-vram-heading" className="surface-panel p-5 flex flex-col gap-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="gpu-vram-heading" className="m-0 text-base font-semibold">
             GPU load and VRAM allocation
           </h2>
-          <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            Sensor unavailable: GPU and VRAM telemetry is scheduled for P1.
-          </p>
-        </section>
+          {latest && (latest.gpuUsagePct !== null || latest.vramUsedBytes !== null) && (
+            <span className="font-mono-data text-sm" style={{ color: 'var(--text-secondary)' }}>
+              GPU {latest.gpuUsagePct !== null ? `${latest.gpuUsagePct.toFixed(1)}%` : 'Unavailable'} / VRAM{' '}
+              {formatGiB(latest.vramUsedBytes)}
+              {latest.vramTotalBytes !== null ? ` of ${formatGiB(latest.vramTotalBytes)}` : ''}
+            </span>
+          )}
+        </div>
 
-        <section aria-labelledby="temp-heading" className="surface-panel p-4 flex flex-col gap-1.5">
+        {hasGpuSeries ? (
+          <svg
+            role="img"
+            aria-label="GPU 3D engine utilization chart"
+            viewBox="0 0 600 120"
+            className="w-full h-32 border"
+            style={{
+              borderRadius: 'var(--radius-sm)',
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-canvas)',
+            }}
+          >
+            <line x1="0" y1="60" x2="600" y2="60" stroke="var(--border-subtle)" strokeWidth="1" />
+            <polyline fill="none" stroke="var(--accent-text)" strokeWidth="2" points={gpuLine} />
+          </svg>
+        ) : (
+          <p className="m-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
+            {latest?.desktopRuntimeAvailable === false
+              ? 'Sensor unavailable: DXGI VRAM and PDH GPU counters require the Tauri desktop runtime.'
+              : 'GPU 3D utilization sensor is not exposed by this adapter or still initializing.'}
+          </p>
+        )}
+      </section>
+
+      {/* Temperature & FPS Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <section aria-labelledby="temp-heading" className="surface-panel p-4 flex flex-col gap-2">
           <h2 id="temp-heading" className="m-0 text-sm font-semibold">
             CPU and GPU temperatures
           </h2>
-          <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            Temperature sensors are not exposed on this device or require P1 hardware bindings.
-          </p>
+          {latest && (latest.cpuTempC !== null || latest.gpuTempC !== null) ? (
+            <div className="font-mono-data text-sm flex gap-4">
+              <span>CPU: {latest.cpuTempC !== null ? `${latest.cpuTempC.toFixed(1)} C` : 'Unavailable'}</span>
+              <span>GPU: {latest.gpuTempC !== null ? `${latest.gpuTempC.toFixed(1)} C` : 'Unavailable'}</span>
+            </div>
+          ) : (
+            <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              Temperature sensors are not exposed on this device without vendor kernel drivers.
+            </p>
+          )}
         </section>
 
-        <section aria-labelledby="fps-heading" className="surface-panel p-4 flex flex-col gap-1.5">
+        <section aria-labelledby="fps-heading" className="surface-panel p-4 flex flex-col gap-2">
           <h2 id="fps-heading" className="m-0 text-sm font-semibold">
             Frame rate telemetry
           </h2>
@@ -175,14 +253,54 @@ export function PerformanceMonitorView({
         </section>
       </div>
 
-      {/* Recent Game Sessions */}
-      <section aria-labelledby="sessions-heading" className="surface-panel p-5 flex flex-col gap-3">
-        <h2 id="sessions-heading" className="m-0 text-base font-semibold">
-          Recent Game Sessions
-        </h2>
-        {sessions.length === 0 ? (
+      {/* Performance Reports & Recent Game Sessions */}
+      <section aria-labelledby="sessions-heading" className="surface-panel p-5 flex flex-col gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 id="sessions-heading" className="m-0 text-base font-semibold">
+              Performance Report &amp; Recent Game Sessions
+            </h2>
+            <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {filteredSessions.length} session(s) recorded, total duration {formatDuration(totalPlaySeconds)}.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="report-game-filter" className="visually-hidden">
+              Filter sessions by game
+            </label>
+            <select
+              id="report-game-filter"
+              value={selectedGameFilter}
+              onChange={(e) => setSelectedGameFilter(e.target.value)}
+              className="input-control w-auto"
+            >
+              <option value="ALL">All Games</option>
+              {uniqueLoggedGames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={filteredSessions.length === 0}
+              onClick={handleExportReport}
+              className="btn-secondary text-xs"
+            >
+              Export Report (JSON)
+            </button>
+          </div>
+        </div>
+
+        {exportStatus && (
+          <p role="status" className="m-0 text-xs" style={{ color: 'var(--status-safe-fg)' }}>
+            {exportStatus}
+          </p>
+        )}
+
+        {filteredSessions.length === 0 ? (
           <p className="m-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            No session history recorded yet. Launch a game to log session telemetry.
+            No session history recorded yet. Launch or activate a session to record telemetry summaries.
           </p>
         ) : (
           <div className="table-wrapper" tabIndex={0} role="region" aria-label="Session history table">
@@ -197,7 +315,7 @@ export function PerformanceMonitorView({
                 </tr>
               </thead>
               <tbody>
-                {sessions.map((item) => (
+                {filteredSessions.map((item) => (
                   <tr key={item.id}>
                     <th scope="row" className="font-medium">
                       {item.gameName}

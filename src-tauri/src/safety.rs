@@ -1,5 +1,6 @@
 use crate::models::{
-    AppCategory, OverlaySettings, OverlayStatus, PolicyCheckResult, ProtectedApp, SafetyTier,
+    AppCategory, GamingModeState, OverlaySettings, OverlayStatus, PolicyCheckResult, ProtectedApp,
+    SafetyTier,
 };
 
 const ESSENTIAL_SYSTEM_PROCESSES: &[&str] = &[
@@ -28,7 +29,12 @@ impl AdaptiveSafetyEngine {
         overlay_settings: &OverlaySettings,
         game_overlay_override: Option<&str>,
     ) -> PolicyCheckResult {
-        let overlay_status = self.resolve_overlay_status(tier, overlay_settings, game_overlay_override);
+        let overlay_status = self.resolve_overlay_status(
+            tier,
+            overlay_settings,
+            game_overlay_override,
+            GamingModeState::Active,
+        );
         match tier {
             SafetyTier::Competitive => PolicyCheckResult {
                 allowed: true,
@@ -53,6 +59,7 @@ impl AdaptiveSafetyEngine {
         tier: SafetyTier,
         overlay_settings: &OverlaySettings,
         game_overlay_override: Option<&str>,
+        gaming_state: GamingModeState,
     ) -> OverlayStatus {
         if !overlay_settings.global_enabled {
             return OverlayStatus::Disabled;
@@ -62,7 +69,12 @@ impl AdaptiveSafetyEngine {
         }
         match tier {
             SafetyTier::Competitive | SafetyTier::Unknown => OverlayStatus::BlockedBySafety,
-            SafetyTier::Standard => OverlayStatus::Enabled,
+            SafetyTier::Standard => match gaming_state {
+                GamingModeState::Suspended | GamingModeState::Preparing | GamingModeState::Restoring => {
+                    OverlayStatus::TemporarilySuspended
+                }
+                _ => OverlayStatus::Enabled,
+            },
         }
     }
 

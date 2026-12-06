@@ -332,6 +332,16 @@ pub struct RecoveryReportItem {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct OverlayWindowPayload {
+    pub status: OverlayStatus,
+    pub settings: OverlaySettings,
+    pub metrics: SystemMetricsSample,
+    pub active_game_name: Option<String>,
+    pub safety_tier: SafetyTier,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CockpitStatusPayload {
     pub gaming_mode_state: GamingModeState,
     pub active_game: Option<GameEntry>,

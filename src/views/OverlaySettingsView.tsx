@@ -67,7 +67,7 @@ export function OverlaySettingsView({
               Global External Overlay
             </h2>
             <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Defaults to OFF. Separate external window spawning is scheduled for P1.
+              Defaults to OFF. Spawns as a separate always-on-top window without DLL injection or game hooking.
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -178,9 +178,9 @@ export function OverlaySettingsView({
                 [
                   ['showCpu', 'CPU Usage'],
                   ['showRam', 'RAM Usage'],
-                  ['showGpu', 'GPU Usage (P1)'],
-                  ['showVram', 'VRAM (P1)'],
-                  ['showTemp', 'Temperature (P1)'],
+                  ['showGpu', 'GPU Usage'],
+                  ['showVram', 'VRAM Allocation'],
+                  ['showTemp', 'Temperature'],
                   ['showFps', 'FPS (P2)'],
                 ] as const
               ).map(([field, label]) => (

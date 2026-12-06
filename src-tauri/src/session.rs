@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use crate::models::{GamingModeState, SessionLogEntry};
+use crate::models::{GamingModeState, SessionLogEntry, SystemMetricsSample};
 
 pub struct GameSessionManager {
     pub state: GamingModeState,
@@ -18,6 +18,10 @@ pub struct GameSessionManager {
     cpu_sum: f64,
     ram_sum: f64,
     sample_count: u64,
+    gpu_sum: f64,
+    gpu_count: u64,
+    cpu_temp_sum: f64,
+    cpu_temp_count: u64,
 }
 
 impl GameSessionManager {
@@ -35,6 +39,10 @@ impl GameSessionManager {
             cpu_sum: 0.0,
             ram_sum: 0.0,
             sample_count: 0,
+            gpu_sum: 0.0,
+            gpu_count: 0,
+            cpu_temp_sum: 0.0,
+            cpu_temp_count: 0,
         }
     }
 
@@ -88,19 +96,26 @@ impl GameSessionManager {
         self.started_at = Some(Utc::now());
         self.tracked_pid = tracked_pid;
         self.last_error_message = None;
-        self.cpu_sum = 0.0;
-        self.ram_sum = 0.0;
-        self.sample_count = 0;
+        self.reset_counters();
 
         self.transition_to(GamingModeState::Active)?;
         Ok(session_id)
     }
 
-    pub fn record_metric_sample(&mut self, cpu_pct: f32, ram_pct: f32) {
-        if self.state == GamingModeState::Active {
-            self.cpu_sum += f64::from(cpu_pct);
-            self.ram_sum += f64::from(ram_pct);
-            self.sample_count += 1;
+    pub fn record_sample(&mut self, sample: &SystemMetricsSample) {
+        if self.state != GamingModeState::Active {
+            return;
+        }
+        self.cpu_sum += f64::from(sample.cpu_usage_pct);
+        self.ram_sum += f64::from(sample.ram_usage_pct);
+        self.sample_count += 1;
+        if let Some(gpu) = sample.gpu_usage_pct {
+            self.gpu_sum += f64::from(gpu);
+            self.gpu_count += 1;
+        }
+        if let Some(temp) = sample.cpu_temp_c {
+            self.cpu_temp_sum += f64::from(temp);
+            self.cpu_temp_count += 1;
         }
     }
 
@@ -134,10 +149,19 @@ impl GameSessionManager {
                 let summary = if self.sample_count > 0 {
                     let avg_cpu = self.cpu_sum / self.sample_count as f64;
                     let avg_ram = self.ram_sum / self.sample_count as f64;
-                    format!(
-                        "Avg CPU {:.1}%, Avg RAM {:.1}% ({} samples)",
-                        avg_cpu, avg_ram, self.sample_count
-                    )
+                    let mut parts = vec![
+                        format!("Avg CPU {:.1}%", avg_cpu),
+                        format!("Avg RAM {:.1}%", avg_ram),
+                    ];
+                    if self.gpu_count > 0 {
+                        let avg_gpu = self.gpu_sum / self.gpu_count as f64;
+                        parts.push(format!("Avg GPU {:.1}%", avg_gpu));
+                    }
+                    if self.cpu_temp_count > 0 {
+                        let avg_temp = self.cpu_temp_sum / self.cpu_temp_count as f64;
+                        parts.push(format!("Avg CPU Temp {:.1}C", avg_temp));
+                    }
+                    format!("{} ({} samples)", parts.join(", "), self.sample_count)
                 } else {
                     "No periodic sensor samples recorded in session".to_string()
                 };
@@ -160,11 +184,19 @@ impl GameSessionManager {
 
         self.tracked_pid = None;
         self.last_error_message = None;
+        self.reset_counters();
+        self.transition_to(GamingModeState::Inactive)?;
+        Ok(entry)
+    }
+
+    fn reset_counters(&mut self) {
         self.cpu_sum = 0.0;
         self.ram_sum = 0.0;
         self.sample_count = 0;
-        self.transition_to(GamingModeState::Inactive)?;
-        Ok(entry)
+        self.gpu_sum = 0.0;
+        self.gpu_count = 0;
+        self.cpu_temp_sum = 0.0;
+        self.cpu_temp_count = 0;
     }
 }
 
@@ -187,8 +219,21 @@ mod tests {
         .expect("begin session");
         assert_eq!(mgr.state, GamingModeState::Active);
 
-        mgr.record_metric_sample(25.0, 50.0);
-        mgr.record_metric_sample(35.0, 60.0);
+        let sample = SystemMetricsSample {
+            timestamp_ms: 0,
+            cpu_usage_pct: 30.0,
+            ram_used_bytes: 100,
+            ram_total_bytes: 200,
+            ram_usage_pct: 50.0,
+            gpu_usage_pct: Some(42.0),
+            vram_used_bytes: None,
+            vram_total_bytes: None,
+            cpu_temp_c: Some(61.0),
+            gpu_temp_c: None,
+            fps: None,
+            sensor_notes: Vec::new(),
+        };
+        mgr.record_sample(&sample);
 
         mgr.suspend_session().expect("suspend");
         assert_eq!(mgr.state, GamingModeState::Suspended);
@@ -202,6 +247,7 @@ mod tests {
             .expect("session log created");
         assert_eq!(mgr.state, GamingModeState::Inactive);
         assert!(log.resource_summary.contains("Avg CPU 30.0%"));
-        assert!(log.resource_summary.contains("Avg RAM 55.0%"));
+        assert!(log.resource_summary.contains("Avg GPU 42.0%"));
+        assert!(log.resource_summary.contains("Avg CPU Temp 61.0C"));
     }
 }

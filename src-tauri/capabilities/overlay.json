@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "overlay",
+  "description": "Minimal read-only capability for the separate always-on-top External Gaming Overlay window.",
+  "windows": ["overlay"],
+  "permissions": [
+    "core:default"
+  ]
+}
