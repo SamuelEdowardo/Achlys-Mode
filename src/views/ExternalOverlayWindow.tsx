@@ -4,22 +4,41 @@ import { achlysApi, isTauriRuntime } from '../lib/tauriBridge';
 import type { OverlayWindowPayload } from '../types/achlys';
 
 function formatGiB(bytes: number | null): string {
-  if (bytes === null) return 'Unavailable';
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GiB`;
+  if (bytes === null) return 'N/A';
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)}G`;
 }
+
+const HUD_TEXT_SHADOW =
+  '0 1px 2px #05080D, 0 -1px 2px #05080D, 1px 0 2px #05080D, -1px 0 2px #05080D, 0 0 6px rgba(5, 8, 13, 0.92)';
 
 export function ExternalOverlayWindow() {
   const [payload, setPayload] = useState<OverlayWindowPayload | null>(null);
+  const [ipcError, setIpcError] = useState<string | null>(null);
 
   useEffect(() => {
     document.title = 'Achlys Gaming Overlay';
+    document.documentElement.dataset.window = 'overlay';
     document.documentElement.style.background = 'transparent';
     document.body.style.background = 'transparent';
 
     let mounted = true;
-    void achlysApi.getOverlayWindowState().then((res) => {
-      if (mounted) setPayload(res);
-    });
+    const refresh = () => {
+      void achlysApi
+        .getOverlayWindowState()
+        .then((res) => {
+          if (mounted) {
+            setPayload(res);
+            setIpcError(null);
+          }
+        })
+        .catch((err) => {
+          if (mounted) {
+            setIpcError(err instanceof Error ? err.message : String(err));
+          }
+        });
+    };
+
+    refresh();
 
     let unlisten: (() => void) | undefined;
     if (isTauriRuntime()) {
@@ -29,17 +48,14 @@ export function ExternalOverlayWindow() {
             ...event.payload,
             metrics: { ...event.payload.metrics, desktopRuntimeAvailable: true },
           });
+          setIpcError(null);
         }
       }).then((fn) => {
         unlisten = fn;
       });
     }
 
-    const timer = window.setInterval(() => {
-      void achlysApi.getOverlayWindowState().then((res) => {
-        if (mounted) setPayload(res);
-      });
-    }, 1000);
+    const timer = window.setInterval(refresh, 1000);
 
     return () => {
       mounted = false;
@@ -48,79 +64,109 @@ export function ExternalOverlayWindow() {
     };
   }, []);
 
-  if (!payload) {
-    return null;
-  }
-
-  const clampedOpacity = Math.max(85, Math.min(100, payload.settings.opacityPct)) / 100;
-  const m = payload.metrics;
+  const clampedOpacity = payload
+    ? Math.max(85, Math.min(100, payload.settings.opacityPct)) / 100
+    : 0.9;
+  const alignRight = payload?.settings.position.endsWith('right') ?? true;
+  const alignBottom = payload?.settings.position.startsWith('bottom') ?? false;
+  const m = payload?.metrics;
 
   return (
     <main
       aria-label="External Gaming Overlay"
-      className="p-3 border select-none"
+      className={`w-full h-full px-1.5 py-1 flex flex-col ${
+        alignBottom ? 'justify-end' : 'justify-start'
+      } ${alignRight ? 'items-end text-right' : 'items-start text-left'} select-none pointer-events-none`}
       style={{
-        borderRadius: '8px',
-        backgroundColor: `rgba(17, 19, 21, ${clampedOpacity})`,
-        borderColor: '#2C3138',
-        color: '#F0F2F5',
-        minWidth: '220px',
+        backgroundColor: 'transparent',
+        color: '#F8FAFC',
+        opacity: clampedOpacity,
+        textShadow: HUD_TEXT_SHADOW,
       }}
     >
-      <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b" style={{ borderColor: '#2C3138' }}>
-        <span className="text-[11px] font-semibold" style={{ color: '#F0A52B' }}>
+      <div
+        className={`flex items-center gap-2 pb-0.5 mb-0.5 ${
+          alignRight ? 'flex-row-reverse' : 'flex-row'
+        }`}
+      >
+        <span className="text-[10px] font-semibold tracking-wider" style={{ color: '#38BDF8' }}>
           ACHLYS OVERLAY
         </span>
-        <span className="text-[11px] font-mono-data" style={{ color: '#A6AEBA' }}>
-          {payload.status}
-        </span>
+        {payload?.activeGameName && payload.status === 'Enabled' && (
+          <span
+            className="text-[10px] font-mono-data truncate max-w-[100px]"
+            style={{ color: '#6EE7B7' }}
+          >
+            {payload.activeGameName}
+          </span>
+        )}
       </div>
 
-      {payload.status !== 'Enabled' ? (
-        <p className="m-0 text-xs" style={{ color: '#A6AEBA' }}>
+      {!payload ? (
+        <p className="m-0 text-[11px] font-mono-data" style={{ color: '#CBD5E1' }}>
+          {ipcError ? `Telemetry error: ${ipcError}` : 'Connecting HUD...'}
+        </p>
+      ) : payload.status !== 'Enabled' ? (
+        <p className="m-0 text-[11px] font-mono-data" style={{ color: '#CBD5E1' }}>
           Overlay hidden ({payload.status}).
         </p>
       ) : (
-        <div className="font-mono-data text-xs flex flex-col gap-1">
-          {payload.settings.showCpu && (
-            <div className="flex justify-between gap-3">
-              <span style={{ color: '#A6AEBA' }}>CPU</span>
-              <span>{m.cpuUsagePct !== null ? `${m.cpuUsagePct.toFixed(1)}%` : 'Unavailable'}</span>
+        <div
+          className={`font-mono-data text-[12px] leading-tight font-semibold flex flex-col gap-0.5 ${
+            alignRight ? 'items-end' : 'items-start'
+          }`}
+        >
+          {payload.settings.showCpu && m && (
+            <div className="inline-flex items-baseline gap-2">
+              <span className="text-[10px] font-medium" style={{ color: '#94A3B8' }}>
+                CPU
+              </span>
+              <span>{m.cpuUsagePct !== null ? `${m.cpuUsagePct.toFixed(0)}%` : 'N/A'}</span>
             </div>
           )}
-          {payload.settings.showRam && (
-            <div className="flex justify-between gap-3">
-              <span style={{ color: '#A6AEBA' }}>RAM</span>
-              <span>{m.ramUsagePct !== null ? `${m.ramUsagePct.toFixed(1)}%` : 'Unavailable'}</span>
+          {payload.settings.showRam && m && (
+            <div className="inline-flex items-baseline gap-2">
+              <span className="text-[10px] font-medium" style={{ color: '#94A3B8' }}>
+                RAM
+              </span>
+              <span>{m.ramUsagePct !== null ? `${m.ramUsagePct.toFixed(0)}%` : 'N/A'}</span>
             </div>
           )}
-          {payload.settings.showGpu && (
-            <div className="flex justify-between gap-3">
-              <span style={{ color: '#A6AEBA' }}>GPU</span>
-              <span>{m.gpuUsagePct !== null ? `${m.gpuUsagePct.toFixed(1)}%` : 'Unavailable'}</span>
+          {payload.settings.showGpu && m && (
+            <div className="inline-flex items-baseline gap-2">
+              <span className="text-[10px] font-medium" style={{ color: '#94A3B8' }}>
+                GPU
+              </span>
+              <span>{m.gpuUsagePct !== null ? `${m.gpuUsagePct.toFixed(0)}%` : 'N/A'}</span>
             </div>
           )}
-          {payload.settings.showVram && (
-            <div className="flex justify-between gap-3">
-              <span style={{ color: '#A6AEBA' }}>VRAM</span>
+          {payload.settings.showVram && m && (
+            <div className="inline-flex items-baseline gap-2">
+              <span className="text-[10px] font-medium" style={{ color: '#94A3B8' }}>
+                VRAM
+              </span>
               <span>{formatGiB(m.vramUsedBytes)}</span>
             </div>
           )}
-          {payload.settings.showTemp && (
-            <div className="flex justify-between gap-3">
-              <span style={{ color: '#A6AEBA' }}>TEMP</span>
+          {payload.settings.showTemp && m && (
+            <div className="inline-flex items-baseline gap-2">
+              <span className="text-[10px] font-medium" style={{ color: '#94A3B8' }}>
+                TMP
+              </span>
               <span>
                 {m.cpuTempC !== null
                   ? `${m.cpuTempC.toFixed(0)}C`
                   : m.gpuTempC !== null
                     ? `${m.gpuTempC.toFixed(0)}C`
-                    : 'Unavailable'}
+                    : 'N/A'}
               </span>
             </div>
           )}
-          {payload.settings.showFps && (
-            <div className="flex justify-between gap-3">
-              <span style={{ color: '#A6AEBA' }}>FPS</span>
+          {payload.settings.showFps && m && (
+            <div className="inline-flex items-baseline gap-2">
+              <span className="text-[10px] font-medium" style={{ color: '#94A3B8' }}>
+                FPS
+              </span>
               <span>{m.fps !== null ? m.fps.toFixed(0) : 'Not captured'}</span>
             </div>
           )}

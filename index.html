@@ -10,6 +10,9 @@
         var resolved = saved === 'light' || saved === 'dark' ? saved : 'dark';
         document.querySelector('meta[name="color-scheme"]').setAttribute('content', resolved);
         document.documentElement.dataset.theme = resolved;
+        if (window.location.search.indexOf('window=overlay') !== -1) {
+          document.documentElement.dataset.window = 'overlay';
+        }
       } catch (_err) {
         document.documentElement.dataset.theme = 'dark';
       }

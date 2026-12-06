@@ -64,6 +64,7 @@ export function SettingsView({
   return (
     <>
       <div>
+        <span className="telemetry-kicker block">SYSTEM // DIAGNOSTICS</span>
         <h1
           className="m-0 font-semibold"
           style={{ fontSize: 'clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem)' }}
@@ -77,7 +78,7 @@ export function SettingsView({
 
       {/* Startup & Appearance */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section aria-labelledby="startup-heading" className="surface-panel p-5 flex flex-col gap-4">
+        <section aria-labelledby="startup-heading" className="telemetry-frame p-5 flex flex-col gap-4">
           <h2 id="startup-heading" className="m-0 text-base font-semibold">
             Startup &amp; Defaults
           </h2>

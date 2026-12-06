@@ -409,6 +409,7 @@ export function App() {
           settings={overlaySettings}
           games={games}
           activeSafetyTier={cockpit?.activeSafetyTier ?? 'Standard'}
+          liveStatus={cockpit?.overlayStatus ?? 'Disabled'}
           onUpdate={handleUpdateOverlay}
           onUpdateGameProfile={handleUpdateGameProfile}
         />

@@ -90,7 +90,7 @@ export function Shell({
 
   return (
     <div
-      className="min-h-screen flex flex-col md:flex-row"
+      className="min-h-screen md:h-screen md:overflow-hidden flex flex-col md:flex-row"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
       <a href="#main-content" className="skip-link">
@@ -107,7 +107,10 @@ export function Shell({
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <AchlysMonogram className="shrink-0" />
-          <span className="text-sm font-semibold tracking-wide truncate">ACHLYS MODE</span>
+          <div className="min-w-0 flex flex-col">
+            <span className="text-sm font-semibold tracking-wide truncate">ACHLYS MODE</span>
+            <span className="telemetry-kicker truncate">LOCAL TELEMETRY HUD</span>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -210,7 +213,7 @@ export function Shell({
       <aside
         className="hidden md:flex flex-col shrink-0 rail-aside"
         style={{
-          width: collapsed ? '72px' : '244px',
+          width: collapsed ? '72px' : '256px',
           backgroundColor: 'var(--bg-surface)',
           borderRight: '1px solid var(--border-subtle)',
         }}
@@ -222,7 +225,10 @@ export function Shell({
           {!collapsed && (
             <div className="flex items-center gap-2.5 min-w-0 pl-1">
               <AchlysMonogram className="shrink-0" />
-              <span className="text-sm font-semibold tracking-wide truncate">ACHLYS MODE</span>
+              <div className="min-w-0 flex flex-col">
+                <span className="text-sm font-semibold tracking-wide truncate">ACHLYS MODE</span>
+                <span className="telemetry-kicker truncate">SYS.NODE // LOCAL</span>
+              </div>
             </div>
           )}
           <button
@@ -288,9 +294,12 @@ export function Shell({
           style={{ borderTop: '1px solid var(--border-subtle)' }}
         >
           {!collapsed && (
-            <p className="m-0 px-2 text-xs" style={{ color: 'var(--text-muted)' }}>
-              {isDesktopRuntime ? 'Runtime: Tauri Desktop' : 'Mode: Browser Preview'}
-            </p>
+            <div className="px-2 flex items-center justify-between gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+              <span className="font-mono-data">
+                {isDesktopRuntime ? 'ENGINE: TAURI' : 'MODE: PREVIEW'}
+              </span>
+              <span className="telemetry-kicker">v1.0-RC1</span>
+            </div>
           )}
           <button
             type="button"

@@ -135,6 +135,7 @@ export function GamingModeView({
   return (
     <>
       <div>
+        <span className="telemetry-kicker block">SAFETY // OPTIMIZATION</span>
         <h1
           className="m-0 font-semibold"
           style={{ fontSize: 'clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem)' }}
@@ -147,7 +148,7 @@ export function GamingModeView({
       </div>
 
       {/* Activation & Profile Panel */}
-      <section aria-labelledby="activation-heading" className="surface-panel p-5 flex flex-col gap-5">
+      <section aria-labelledby="activation-heading" className="telemetry-frame p-5 flex flex-col gap-5">
         <h2 id="activation-heading" className="m-0 text-base font-semibold">
           Activation &amp; Performance Profile
         </h2>

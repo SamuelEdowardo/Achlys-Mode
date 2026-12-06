@@ -38,11 +38,8 @@ export function StatusBadge({ tone, label }: StatusBadgeProps) {
 
   return (
     <span
-      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold border"
-      style={{
-        borderRadius: 'var(--radius-sm)',
-        ...toneStyles[tone],
-      }}
+      className="chamfer-badge inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold font-mono-data border"
+      style={toneStyles[tone]}
     >
       {tone === 'safe' && <CheckShapeIcon />}
       {tone === 'warn' && <WarnShapeIcon />}

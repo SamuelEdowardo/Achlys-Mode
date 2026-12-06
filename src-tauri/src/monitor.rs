@@ -101,6 +101,15 @@ impl PerformanceMonitoringEngine {
         sample
     }
 
+    pub fn latest_or_sample(&self) -> SystemMetricsSample {
+        if let Ok(guard) = self.inner.lock() {
+            if let Some(last) = guard.history.back() {
+                return last.clone();
+            }
+        }
+        self.sample_now()
+    }
+
     pub fn recent_samples(&self, limit: usize) -> Vec<SystemMetricsSample> {
         let Ok(guard) = self.inner.lock() else {
             return Vec::new();

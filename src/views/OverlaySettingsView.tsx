@@ -3,6 +3,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import type {
   GameEntry,
   OverlaySettings,
+  OverlayStatus,
   SafetyTier,
   UpdateGameProfileInput,
 } from '../types/achlys';
@@ -11,6 +12,7 @@ interface OverlaySettingsViewProps {
   settings: OverlaySettings;
   games: GameEntry[];
   activeSafetyTier: SafetyTier;
+  liveStatus: OverlayStatus;
   onUpdate: (next: OverlaySettings) => Promise<void>;
   onUpdateGameProfile: (input: UpdateGameProfileInput) => Promise<void>;
 }
@@ -22,10 +24,14 @@ const POSITIONS: { id: OverlaySettings['position']; label: string }[] = [
   { id: 'bottom-right', label: 'Bottom Right' },
 ];
 
+const PREVIEW_TEXT_SHADOW =
+  '0 1px 2px #05080D, 0 -1px 2px #05080D, 1px 0 2px #05080D, -1px 0 2px #05080D, 0 0 6px rgba(5, 8, 13, 0.92)';
+
 export function OverlaySettingsView({
   settings,
   games,
   activeSafetyTier,
+  liveStatus,
   onUpdate,
   onUpdateGameProfile,
 }: OverlaySettingsViewProps) {
@@ -38,6 +44,9 @@ export function OverlaySettingsView({
     settings.globalEnabled &&
     (activeSafetyTier === 'Competitive' || activeSafetyTier === 'Unknown');
 
+  const alignRight = settings.position.endsWith('right');
+  const alignBottom = settings.position.startsWith('bottom');
+
   function stepOpacity(delta: number) {
     const current = latestRef.current;
     const nextOpacity = Math.max(85, Math.min(100, current.opacityPct + delta));
@@ -49,6 +58,7 @@ export function OverlaySettingsView({
   return (
     <>
       <div>
+        <span className="telemetry-kicker block">HUD // EXTERNAL WINDOW</span>
         <h1
           className="m-0 font-semibold"
           style={{ fontSize: 'clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem)' }}
@@ -56,22 +66,29 @@ export function OverlaySettingsView({
           Overlay Settings
         </h1>
         <p className="m-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
-          External always-on-top window configuration (separate from game rendering, zero injection).
+          Borderless transparent HUD window rendered independently from the game process (zero DLL injection).
         </p>
       </div>
 
-      <section aria-labelledby="overlay-global-heading" className="surface-panel p-5 flex flex-col gap-4">
+      <section aria-labelledby="overlay-global-heading" className="telemetry-frame p-5 flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1 min-w-0 flex-1">
             <h2 id="overlay-global-heading" className="m-0 text-base font-semibold">
               Global External Overlay
             </h2>
             <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Defaults to OFF. Spawns as a separate always-on-top window without DLL injection or game hooking.
+              Defaults to OFF. Spawns as a fully transparent, click-through always-on-top HUD over Desktop, Windowed, and Borderless Fullscreen games (Exclusive Fullscreen hides external windows by Windows design).
             </p>
           </div>
           <div className="flex items-center gap-3">
-            {blockedByPolicy && <StatusBadge tone="danger" label="BlockedBySafety" />}
+            {blockedByPolicy ? (
+              <StatusBadge tone="danger" label="BlockedBySafety" />
+            ) : (
+              <StatusBadge
+                tone={liveStatus === 'Enabled' ? 'safe' : 'neutral'}
+                label={liveStatus}
+              />
+            )}
             <button
               type="button"
               role="switch"
@@ -95,7 +112,7 @@ export function OverlaySettingsView({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <section aria-labelledby="overlay-layout-heading" className="surface-panel p-5 flex flex-col gap-5">
           <h2 id="overlay-layout-heading" className="m-0 text-base font-semibold">
-            Position &amp; Scrim Opacity
+            Corner Alignment &amp; HUD Opacity
           </h2>
 
           <fieldset className="border-0 m-0 p-0 flex flex-col gap-2">
@@ -131,7 +148,7 @@ export function OverlaySettingsView({
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="overlay-opacity-range" className="text-xs font-semibold">
-                Scrim Opacity (Minimum 85% for WCAG AA Contrast)
+                HUD Readout Opacity (Minimum 85% for Contrast)
               </label>
               <span className="font-mono-data text-sm font-semibold">{settings.opacityPct}%</span>
             </div>
@@ -171,7 +188,7 @@ export function OverlaySettingsView({
 
           <fieldset className="border-0 m-0 p-0 flex flex-col gap-2">
             <legend className="text-xs font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-              Displayed Metrics
+              Displayed Telemetry Channels
             </legend>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {(
@@ -205,45 +222,50 @@ export function OverlaySettingsView({
           </fieldset>
         </section>
 
-        {/* Static Overlay Scrim Preview */}
+        {/* Full-Transparent HUD Preview over split bright/dark game scene */}
         <section aria-labelledby="overlay-preview-heading" className="surface-panel p-5 flex flex-col gap-3">
           <h2 id="overlay-preview-heading" className="m-0 text-base font-semibold">
-            Contrast Scrim Preview
+            Full-Transparent HUD Preview
           </h2>
           <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            Simulated against a bright white scene (#FFFFFF) to verify legibility at {settings.opacityPct}% opacity.
+            Simulated over dark and bright game scenes at {settings.opacityPct}% HUD opacity with zero backing box.
           </p>
 
           <div
-            className="p-5 flex min-h-[210px] border"
+            className="p-4 flex min-h-[210px] border"
             style={{
               borderRadius: 'var(--radius-md)',
               borderColor: 'var(--border-subtle)',
-              background: '#FFFFFF',
-              alignItems: settings.position.startsWith('bottom') ? 'flex-end' : 'flex-start',
-              justifyContent: settings.position.endsWith('left') ? 'flex-start' : 'flex-end',
+              background: 'linear-gradient(135deg, #0B0E14 0%, #0B0E14 50%, #F1F5F9 50%, #FFFFFF 100%)',
+              alignItems: alignBottom ? 'flex-end' : 'flex-start',
+              justifyContent: alignRight ? 'flex-end' : 'flex-start',
             }}
           >
             <div
-              className="p-3.5 min-w-[180px] flex flex-col gap-1.5 border"
+              className={`flex flex-col gap-0.5 ${
+                alignRight ? 'items-end text-right' : 'items-start text-left'
+              }`}
               style={{
-                borderRadius: 'var(--radius-lg)',
-                backgroundColor: `rgba(17, 19, 21, ${settings.opacityPct / 100})`,
-                borderColor: '#2C3138',
-                color: '#F0F2F5',
-                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.32)',
+                backgroundColor: 'transparent',
+                color: '#F8FAFC',
+                opacity: settings.opacityPct / 100,
+                textShadow: PREVIEW_TEXT_SHADOW,
               }}
             >
-              <span className="text-[11px] font-semibold" style={{ color: '#F0A52B' }}>
+              <span className="text-[10px] font-semibold tracking-wider" style={{ color: '#38BDF8' }}>
                 ACHLYS OVERLAY ({settings.globalEnabled ? 'ENABLED' : 'OFF'})
               </span>
-              <div className="font-mono-data text-xs flex flex-col gap-0.5">
-                {settings.showCpu && <span>CPU: --</span>}
-                {settings.showRam && <span>RAM: --</span>}
-                {settings.showGpu && <span>GPU: Unavailable</span>}
-                {settings.showVram && <span>VRAM: Unavailable</span>}
-                {settings.showTemp && <span>TEMP: Unavailable</span>}
-                {settings.showFps && <span>FPS: Not captured</span>}
+              <div
+                className={`font-mono-data text-xs font-semibold flex flex-col gap-0.5 ${
+                  alignRight ? 'items-end' : 'items-start'
+                }`}
+              >
+                {settings.showCpu && <span>CPU --</span>}
+                {settings.showRam && <span>RAM --</span>}
+                {settings.showGpu && <span>GPU N/A</span>}
+                {settings.showVram && <span>VRAM N/A</span>}
+                {settings.showTemp && <span>TMP N/A</span>}
+                {settings.showFps && <span>FPS Not captured</span>}
               </div>
             </div>
           </div>

@@ -111,6 +111,7 @@ export function PerformanceMonitorView({
   return (
     <>
       <div>
+        <span className="telemetry-kicker block">DIAGNOSTICS // RING BUFFER</span>
         <h1
           className="m-0 font-semibold"
           style={{ fontSize: 'clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem)' }}
@@ -123,7 +124,7 @@ export function PerformanceMonitorView({
       </div>
 
       {/* Chart 1: CPU and RAM utilization */}
-      <section aria-labelledby="cpu-ram-chart-heading" className="surface-panel p-5 flex flex-col gap-4">
+      <section aria-labelledby="cpu-ram-chart-heading" className="telemetry-frame p-5 flex flex-col gap-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="cpu-ram-chart-heading" className="m-0 text-base font-semibold">
             CPU and RAM utilization over the active window
@@ -152,9 +153,18 @@ export function PerformanceMonitorView({
                 backgroundColor: 'var(--bg-canvas)',
               }}
             >
+              <defs>
+                <linearGradient id="cpuAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--accent-text)" stopOpacity="0.18" />
+                  <stop offset="100%" stopColor="var(--accent-text)" stopOpacity="0" />
+                </linearGradient>
+              </defs>
               <line x1="0" y1="38" x2="600" y2="38" stroke="var(--border-subtle)" strokeWidth="1" />
               <line x1="0" y1="75" x2="600" y2="75" stroke="var(--border-subtle)" strokeWidth="1" />
               <line x1="0" y1="112" x2="600" y2="112" stroke="var(--border-subtle)" strokeWidth="1" />
+              {cpuLine && (
+                <polygon fill="url(#cpuAreaGrad)" points={`0,150 ${cpuLine} 600,150`} />
+              )}
               <polyline fill="none" stroke="var(--accent-text)" strokeWidth="2" points={cpuLine} />
               <polyline fill="none" stroke="var(--status-safe-fg)" strokeWidth="2" points={ramLine} />
             </svg>

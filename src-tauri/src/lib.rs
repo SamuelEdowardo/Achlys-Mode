@@ -13,7 +13,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tracing_subscriber::EnvFilter;
 
 use crate::background::BackgroundAppManager;
@@ -123,7 +123,7 @@ fn build_overlay_payload(state: &AppState) -> Result<OverlayWindowPayload, Strin
         active_game.as_ref().map(|g| g.overlay_override.as_str()),
         runtime.session.state,
     );
-    let metrics = state.monitor.sample_now();
+    let metrics = state.monitor.latest_or_sample();
 
     Ok(OverlayWindowPayload {
         status,
@@ -198,7 +198,7 @@ fn build_cockpit_payload(state: &AppState) -> Result<CockpitStatusPayload, Strin
         .into_iter()
         .filter(|p| p.recommendation_reason.is_some())
         .count();
-    let latest_metrics = state.monitor.sample_now();
+    let latest_metrics = state.monitor.latest_or_sample();
 
     Ok(CockpitStatusPayload {
         gaming_mode_state: runtime.session.state,
@@ -222,6 +222,7 @@ fn build_cockpit_payload(state: &AppState) -> Result<CockpitStatusPayload, Strin
 
 #[tauri::command]
 fn get_cockpit_status(state: State<'_, AppState>) -> Result<CockpitStatusPayload, String> {
+    let _ = state.monitor.sample_now();
     build_cockpit_payload(&state)
 }
 
@@ -893,7 +894,10 @@ fn reset_configuration(app: AppHandle, state: State<'_, AppState>) -> Result<(),
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
+    let _ = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(filter)
+        .try_init();
 
     let db = DatabaseManager::open_default().expect("failed to initialize local SQLite database");
     let app_state = AppState {
@@ -910,6 +914,11 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        .setup(|app| {
+            let state = app.state::<AppState>();
+            sync_overlay_from_state(app.handle(), &state);
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![

@@ -148,10 +148,14 @@ export function CockpitView({
     metrics?.cpuUsagePct !== null && metrics?.cpuUsagePct !== undefined
       ? `${metrics.cpuUsagePct.toFixed(1)}%`
       : 'Sensor unavailable';
-  const ramText =
+  const ramPctText =
     metrics?.ramUsagePct !== null && metrics?.ramUsagePct !== undefined
-      ? `${metrics.ramUsagePct.toFixed(1)}% (${formatMemoryGiB(metrics.ramUsedBytes)} / ${formatMemoryGiB(metrics.ramTotalBytes)})`
+      ? `${metrics.ramUsagePct.toFixed(1)}%`
       : 'Sensor unavailable';
+  const ramDetailText =
+    metrics?.ramUsedBytes !== undefined && metrics?.ramTotalBytes !== undefined
+      ? `${formatMemoryGiB(metrics.ramUsedBytes)} / ${formatMemoryGiB(metrics.ramTotalBytes)}`
+      : null;
   const gpuText =
     metrics?.gpuUsagePct !== null && metrics?.gpuUsagePct !== undefined
       ? `${metrics.gpuUsagePct.toFixed(1)}%`
@@ -160,13 +164,16 @@ export function CockpitView({
   return (
     <>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1
-          className="m-0 font-semibold"
-          style={{ fontSize: 'clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem)' }}
-        >
-          Cockpit
-        </h1>
-        <p className="m-0 text-xs" style={{ color: 'var(--text-muted)' }}>
+        <div>
+          <span className="telemetry-kicker block">CONTROL // SESSION ENGINE</span>
+          <h1
+            className="m-0 font-semibold"
+            style={{ fontSize: 'clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem)' }}
+          >
+            Cockpit
+          </h1>
+        </div>
+        <p className="m-0 text-xs font-mono-data" style={{ color: 'var(--text-muted)' }}>
           Activation mode: {status?.activationMode ?? 'Manual'}
         </p>
       </div>
@@ -271,7 +278,7 @@ export function CockpitView({
       {/* Primary Focal Point: Active Session & Gaming Mode Strip */}
       <section
         aria-labelledby="session-strip-heading"
-        className="surface-panel p-5 sm:p-6 flex flex-col gap-5"
+        className="telemetry-frame p-5 sm:p-6 flex flex-col gap-5"
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex flex-col gap-2 min-w-0">
@@ -419,10 +426,13 @@ export function CockpitView({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="surface-panel p-4 flex flex-col gap-1 min-w-0">
-            <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-              CPU Usage
-            </span>
+          <div className="surface-panel p-4 flex flex-col gap-2 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                CPU Usage
+              </span>
+              <span className="telemetry-kicker">CH-01</span>
+            </div>
             <span
               className={`font-semibold tabular-metric ${
                 metrics?.cpuUsagePct !== null && metrics?.cpuUsagePct !== undefined
@@ -432,27 +442,69 @@ export function CockpitView({
             >
               {cpuText}
             </span>
-          </div>
-
-          <div className="surface-panel p-4 flex flex-col gap-1 min-w-0">
-            <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-              RAM Usage
-            </span>
-            <span
-              className={`font-semibold tabular-metric ${
-                metrics?.ramUsagePct !== null && metrics?.ramUsagePct !== undefined
-                  ? 'text-lg font-mono-data'
-                  : 'text-sm'
-              }`}
+            <div
+              className="telemetry-meter mt-auto"
+              role="progressbar"
+              aria-label="CPU usage gauge"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(metrics?.cpuUsagePct ?? 0)}
             >
-              {ramText}
-            </span>
+              <div
+                className="telemetry-meter-fill"
+                style={{ width: `${Math.max(0, Math.min(100, metrics?.cpuUsagePct ?? 0))}%` }}
+              />
+            </div>
           </div>
 
-          <div className="surface-panel p-4 flex flex-col gap-1 min-w-0">
-            <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-              GPU Usage
-            </span>
+          <div className="surface-panel p-4 flex flex-col gap-2 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                RAM Usage
+              </span>
+              <span className="telemetry-kicker">CH-02</span>
+            </div>
+            <div className="flex items-baseline gap-2 flex-wrap">
+              <span
+                className={`font-semibold tabular-metric ${
+                  metrics?.ramUsagePct !== null && metrics?.ramUsagePct !== undefined
+                    ? 'text-2xl font-mono-data'
+                    : 'text-sm'
+                }`}
+              >
+                {ramPctText}
+              </span>
+              {ramDetailText && (
+                <span className="text-xs font-mono-data" style={{ color: 'var(--text-muted)' }}>
+                  ({ramDetailText})
+                </span>
+              )}
+            </div>
+            <div
+              className="telemetry-meter mt-auto"
+              role="progressbar"
+              aria-label="RAM usage gauge"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(metrics?.ramUsagePct ?? 0)}
+            >
+              <div
+                className="telemetry-meter-fill"
+                style={{
+                  width: `${Math.max(0, Math.min(100, metrics?.ramUsagePct ?? 0))}%`,
+                  backgroundColor: 'var(--status-safe-fg)',
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="surface-panel p-4 flex flex-col gap-2 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                GPU Usage
+              </span>
+              <span className="telemetry-kicker">CH-03</span>
+            </div>
             <span
               className={`font-semibold tabular-metric ${
                 metrics?.gpuUsagePct !== null && metrics?.gpuUsagePct !== undefined
@@ -462,6 +514,19 @@ export function CockpitView({
             >
               {gpuText}
             </span>
+            <div
+              className="telemetry-meter mt-auto"
+              role="progressbar"
+              aria-label="GPU usage gauge"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(metrics?.gpuUsagePct ?? 0)}
+            >
+              <div
+                className="telemetry-meter-fill"
+                style={{ width: `${Math.max(0, Math.min(100, metrics?.gpuUsagePct ?? 0))}%` }}
+              />
+            </div>
           </div>
         </div>
       </section>

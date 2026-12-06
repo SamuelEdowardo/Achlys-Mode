@@ -172,6 +172,7 @@ export function GameLibraryView({
     <>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
+          <span className="telemetry-kicker block">LIBRARY // EXECUTABLES</span>
           <h1
             className="m-0 font-semibold"
             style={{ fontSize: 'clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem)' }}
@@ -204,7 +205,7 @@ export function GameLibraryView({
         </div>
       )}
 
-      <div className="surface-panel p-4 flex flex-col gap-4">
+      <div className="telemetry-frame p-4 flex flex-col gap-4">
         <div className="max-w-sm flex flex-col gap-1">
           <label
             htmlFor="library-search"

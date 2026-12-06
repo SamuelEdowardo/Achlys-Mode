@@ -5,59 +5,61 @@
     --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
     --font-mono: "Cascadia Mono", "Consolas", monospace;
 
-    --bg-canvas: #111315;
-    --bg-surface: #181B1F;
-    --bg-surface-hover: #1F2328;
-    --bg-nav-active: #252A30;
-    --border-subtle: #2C3138;
-    --border-control: #656E7D;
+    /* Obsidian Telemetry (Dark Mode Default) */
+    --bg-canvas: #0B0E14;
+    --bg-surface: #121720;
+    --bg-surface-hover: #19202C;
+    --bg-nav-active: #1D2736;
+    --border-subtle: #263040;
+    --border-control: #5E6D82;
 
-    --text-primary: #F0F2F5;
-    --text-secondary: #A6AEBA;
-    --text-muted: #8E97A6;
+    --text-primary: #EDF2F7;
+    --text-secondary: #A3B1C6;
+    --text-muted: #8A9BB2;
 
-    --accent-primary: #E5951A;
-    --accent-primary-hover: #ECA436;
-    --accent-on-primary: #111315;
-    --accent-text: #F0A52B;
+    --accent-primary: #22D3EE;
+    --accent-primary-hover: #38BDF8;
+    --accent-on-primary: #091118;
+    --accent-text: #38BDF8;
 
     --status-safe-fg: #34D399;
     --status-safe-badge-fg: #6EE7B7;
-    --status-safe-badge-bg: #132620;
-    --status-warn-badge-fg: #FCD34D;
-    --status-warn-badge-bg: #2A2110;
+    --status-safe-badge-bg: #0F2922;
+    --status-warn-badge-fg: #FDE68A;
+    --status-warn-badge-bg: #29200E;
     --status-danger-fg: #F87171;
     --status-danger-badge-fg: #FCA5A5;
-    --status-danger-badge-bg: #2B1518;
+    --status-danger-badge-bg: #2C1519;
 
-    --radius-sm: 4px;
-    --radius-md: 6px;
-    --radius-lg: 8px;
+    --radius-sm: 2px;
+    --radius-md: 4px;
+    --radius-lg: 6px;
 
     color-scheme: dark;
     accent-color: var(--accent-primary);
   }
 
   :root[data-theme="light"] {
-    --bg-canvas: #F6F7F8;
+    /* Titanium Telemetry (Light Mode Parity) */
+    --bg-canvas: #F1F5F9;
     --bg-surface: #FFFFFF;
-    --bg-surface-hover: #ECEFF2;
-    --bg-nav-active: #E4E8ED;
-    --border-subtle: #D8DDE3;
-    --border-control: #717986;
+    --bg-surface-hover: #E2E8F0;
+    --bg-nav-active: #DCE6F2;
+    --border-subtle: #CBD5E1;
+    --border-control: #64748B;
 
-    --text-primary: #14171A;
-    --text-secondary: #4B535E;
-    --text-muted: #59616E;
+    --text-primary: #0F172A;
+    --text-secondary: #475569;
+    --text-muted: #526073;
 
-    --accent-primary: #A84E07;
-    --accent-primary-hover: #8F4206;
+    --accent-primary: #0369A1;
+    --accent-primary-hover: #075985;
     --accent-on-primary: #FFFFFF;
-    --accent-text: #9A4808;
+    --accent-text: #0369A1;
 
     --status-safe-fg: #047857;
     --status-safe-badge-fg: #065F46;
-    --status-safe-badge-bg: #E8F7F1;
+    --status-safe-badge-bg: #E6F6EF;
     --status-warn-badge-fg: #92400E;
     --status-warn-badge-bg: #FEF3C7;
     --status-danger-fg: #B91C1C;
@@ -161,11 +163,60 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Precision futuristic instrument panels with crisp chamfered corners and corner reticle hairlines. */
 .surface-panel {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   box-shadow: none;
+  background-image:
+    linear-gradient(to right, var(--border-control) 12px, transparent 12px),
+    linear-gradient(to bottom, var(--border-control) 12px, transparent 12px),
+    linear-gradient(to left, var(--border-control) 12px, transparent 12px),
+    linear-gradient(to top, var(--border-control) 12px, transparent 12px);
+  background-position: 0 0, 0 0, 100% 100%, 100% 100%;
+  background-size: 12px 1px, 1px 12px, 12px 1px, 1px 12px;
+  background-repeat: no-repeat;
+}
+
+.telemetry-frame {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-control);
+  border-top: 2px solid var(--accent-text);
+  border-radius: 2px;
+  clip-path: polygon(
+    0 0,
+    calc(100% - 14px) 0,
+    100% 14px,
+    100% 100%,
+    14px 100%,
+    0 calc(100% - 14px)
+  );
+}
+
+.telemetry-kicker {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
+.telemetry-meter {
+  width: 100%;
+  height: 6px;
+  border-radius: 1px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-canvas);
+  overflow: hidden;
+}
+
+.telemetry-meter-fill {
+  height: 100%;
+  background-color: var(--accent-text);
+}
+
+.chamfer-badge {
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
 }
 
 .btn-primary {
@@ -174,9 +225,10 @@
   justify-content: center;
   gap: 8px;
   min-height: 44px;
-  padding: 10px 18px;
+  padding: 10px 20px;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: 2px;
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
   background-color: var(--accent-primary);
   color: var(--accent-on-primary);
   font-size: 0.875rem;
@@ -188,7 +240,7 @@
 }
 
 .btn-primary:active:not(:disabled) {
-  filter: brightness(0.95);
+  filter: brightness(0.94);
 }
 
 .btn-primary:disabled {
@@ -203,7 +255,7 @@
   min-height: 44px;
   padding: 10px 16px;
   border: 1px solid var(--border-control);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background-color: var(--bg-surface);
   color: var(--text-primary);
   font-size: 0.875rem;
@@ -212,6 +264,7 @@
 
 .btn-secondary:hover:not(:disabled) {
   background-color: var(--bg-surface-hover);
+  border-color: var(--accent-text);
 }
 
 .btn-secondary:active:not(:disabled) {
@@ -230,7 +283,7 @@
   min-height: 44px;
   padding: 10px 16px;
   border: 1px solid var(--status-danger-fg);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background-color: transparent;
   color: var(--status-danger-fg);
   font-size: 0.875rem;
@@ -261,8 +314,13 @@
   .btn-secondary,
   .btn-danger-outline,
   .nav-item-btn,
-  .input-control {
-    transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
+  .input-control,
+  .telemetry-meter-fill {
+    transition:
+      background-color 140ms ease-out,
+      border-color 140ms ease-out,
+      color 140ms ease-out,
+      width 160ms ease-out;
   }
 
   .rail-aside {
@@ -275,18 +333,19 @@ dialog.achlys-dialog:modal {
   margin: auto;
   padding: 0;
   border: 1px solid var(--border-control);
-  border-radius: var(--radius-lg);
+  border-top: 2px solid var(--accent-text);
+  border-radius: var(--radius-md);
   background-color: var(--bg-surface);
   color: var(--text-primary);
   width: min(540px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.52);
 }
 
 dialog.achlys-dialog::backdrop {
-  background-color: rgba(10, 12, 14, 0.72);
+  background-color: rgba(8, 11, 16, 0.76);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -295,7 +354,7 @@ dialog.achlys-drawer:modal {
   margin: 0;
   padding: 0;
   border: 0;
-  border-right: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-control);
   background-color: var(--bg-surface);
   color: var(--text-primary);
   width: min(296px, 84vw);
@@ -307,7 +366,7 @@ dialog.achlys-drawer:modal {
 }
 
 dialog.achlys-drawer::backdrop {
-  background-color: rgba(10, 12, 14, 0.68);
+  background-color: rgba(8, 11, 16, 0.72);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -377,15 +436,23 @@ dialog.achlys-drawer::backdrop {
 
 @media (forced-colors: active) {
   .surface-panel,
+  .telemetry-frame,
   .btn-secondary,
   .btn-primary,
   .btn-danger-outline,
   dialog.achlys-dialog,
   dialog.achlys-drawer {
     border: 1px solid ButtonBorder;
+    clip-path: none;
   }
 
   :focus-visible {
     outline: 2px solid Highlight;
   }
+}
+
+:root[data-window="overlay"],
+:root[data-window="overlay"] body {
+  background-color: transparent !important;
+  overflow: hidden;
 }
