@@ -5,20 +5,25 @@ type IconProps = SVGProps<SVGSVGElement>;
 export function AchlysMonogram(props: IconProps) {
   return (
     <svg
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
+      width="28"
+      height="28"
+      viewBox="0 0 64 64"
       fill="none"
       aria-hidden="true"
       {...props}
     >
       <path
-        d="M5 2H19L22 5V19L19 22H5L2 19V5L5 2Z"
-        stroke="currentColor"
-        strokeWidth="1.4"
+        d="M16.5 3.5H47.5L60.5 16.5V47.5L47.5 60.5H16.5L3.5 47.5V16.5L16.5 3.5Z"
+        fill="#0B0E14"
+        stroke="var(--accent-text)"
+        strokeWidth="2.8"
       />
-      <path d="M12 5.5L17.5 17.5H14.8L12 11.2L9.2 17.5H6.5L12 5.5Z" fill="var(--accent-text)" />
-      <rect x="9.5" y="14.2" width="5" height="1.5" fill="currentColor" />
+      <path d="M30.2 12L13.5 50H22.8L30.2 28.5V12Z" fill="#38BDF8" />
+      <path d="M33.8 12L50.5 50H41.2L33.8 28.5V12Z" fill="#F1F5F9" />
+      <path
+        d="M28.4 39.6L32 35.4L35.6 39.6L34.4 44L32 41.4L29.6 44L28.4 39.6Z"
+        fill="var(--accent-text)"
+      />
     </svg>
   );
 }

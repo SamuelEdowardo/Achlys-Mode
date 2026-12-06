@@ -42,6 +42,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   logLevel: 'info',
   confirmBeforeCloseApps: true,
   focusDndEnabled: true,
+  prioritizeForegroundApp: true,
 };
 
 const FALLBACK_OVERLAY: OverlaySettings = {
@@ -351,10 +352,12 @@ export function App() {
         <CockpitView
           status={cockpit}
           games={games}
+          appSettings={appSettings}
           loading={loading}
           error={error}
           onRetry={loadAll}
           onToggleGamingMode={handleToggleGamingMode}
+          onUpdateSettings={handleUpdateSettings}
           onSuspend={handleSuspend}
           onResume={handleResume}
           onRespondHybrid={handleRespondHybrid}

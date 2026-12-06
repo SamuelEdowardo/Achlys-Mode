@@ -148,6 +148,21 @@ impl DatabaseManager {
 
     fn apply_migrations(conn: &Connection) -> Result<(), DbError> {
         conn.execute_batch(SCHEMA_V1_SQL)?;
+
+        let has_foreground_col = {
+            let mut stmt = conn.prepare("PRAGMA table_info(app_settings)")?;
+            let names: Vec<String> = stmt
+                .query_map([], |row| row.get::<_, String>(1))?
+                .collect::<Result<Vec<_>, _>>()?;
+            names.iter().any(|n| n == "prioritize_foreground_app")
+        };
+        if !has_foreground_col {
+            conn.execute(
+                "ALTER TABLE app_settings ADD COLUMN prioritize_foreground_app INTEGER NOT NULL DEFAULT 1",
+                [],
+            )?;
+        }
+
         let now = Utc::now().to_rfc3339();
         conn.execute(
             "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
@@ -163,8 +178,8 @@ impl DatabaseManager {
             "INSERT OR IGNORE INTO app_settings (
                 id, theme, launch_on_startup, default_performance_profile,
                 default_activation_mode, refresh_interval_ms, log_level,
-                confirm_before_close_apps, focus_dnd_enabled, updated_at
-            ) VALUES (1, 'dark', 0, 'Balanced', 'Manual', 1000, 'info', 1, 1, ?1)",
+                confirm_before_close_apps, focus_dnd_enabled, prioritize_foreground_app, updated_at
+            ) VALUES (1, 'dark', 0, 'Balanced', 'Manual', 1000, 'info', 1, 1, 1, ?1)",
             params![now],
         )?;
 
@@ -406,7 +421,7 @@ impl DatabaseManager {
         conn.query_row(
             "SELECT theme, launch_on_startup, default_performance_profile,
                     default_activation_mode, refresh_interval_ms, log_level,
-                    confirm_before_close_apps, focus_dnd_enabled
+                    confirm_before_close_apps, focus_dnd_enabled, prioritize_foreground_app
              FROM app_settings WHERE id = 1",
             [],
             |row| {
@@ -421,6 +436,7 @@ impl DatabaseManager {
                     log_level: row.get(5)?,
                     confirm_before_close_apps: row.get::<_, i64>(6)? != 0,
                     focus_dnd_enabled: row.get::<_, i64>(7)? != 0,
+                    prioritize_foreground_app: row.get::<_, i64>(8)? != 0,
                 })
             },
         )
@@ -451,7 +467,8 @@ impl DatabaseManager {
                     log_level = ?6,
                     confirm_before_close_apps = ?7,
                     focus_dnd_enabled = ?8,
-                    updated_at = ?9
+                    prioritize_foreground_app = ?9,
+                    updated_at = ?10
                  WHERE id = 1",
                 params![
                     settings.theme,
@@ -462,6 +479,7 @@ impl DatabaseManager {
                     settings.log_level,
                     settings.confirm_before_close_apps as i64,
                     settings.focus_dnd_enabled as i64,
+                    settings.prioritize_foreground_app as i64,
                     now
                 ],
             )?;
@@ -1062,10 +1080,11 @@ mod tests {
         let db = DatabaseManager::open_at(path.clone()).expect("open db");
         let health = db.health_report().expect("health");
         assert!(health.integrity_ok);
-        assert_eq!(health.schema_version, 1);
+        assert_eq!(health.schema_version, 2);
 
         let settings = db.get_app_settings().expect("app settings");
         assert_eq!(settings.theme, "dark");
+        assert!(settings.prioritize_foreground_app);
 
         let overlay = db.get_overlay_settings().expect("overlay settings");
         assert!(!overlay.global_enabled);

@@ -28,6 +28,12 @@ describe('Achlys Mode Phase 2 UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Activate Gaming Mode' }));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Pause Session' })).toBeTruthy();
+      expect(screen.getByText(/Manual Focus Session/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Focus Boost: ON' }));
+    await waitFor(() => {
+      expect(screen.getByRole('switch', { name: 'Focus Boost: OFF' })).toBeTruthy();
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Pause Session' }));
@@ -135,6 +141,12 @@ describe('Achlys Mode Phase 2 UI', () => {
     fireEvent.click(focusSwitch);
     await waitFor(() => {
       expect(screen.getByRole('switch', { name: 'Focus DND: OFF' })).toBeTruthy();
+    });
+
+    const fgSwitch = screen.getByRole('switch', { name: /Foreground Priority/i });
+    fireEvent.click(fgSwitch);
+    await waitFor(() => {
+      expect(screen.getByRole('switch', { name: 'Foreground Priority: OFF' })).toBeTruthy();
     });
 
     fireEvent.change(screen.getByLabelText('Filter process category'), {

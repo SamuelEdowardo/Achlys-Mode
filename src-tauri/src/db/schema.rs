@@ -1,4 +1,4 @@
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
 pub const SCHEMA_V1_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
     log_level TEXT NOT NULL DEFAULT 'info',
     confirm_before_close_apps INTEGER NOT NULL DEFAULT 1,
     focus_dnd_enabled INTEGER NOT NULL DEFAULT 1,
+    prioritize_foreground_app INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL
 );
 

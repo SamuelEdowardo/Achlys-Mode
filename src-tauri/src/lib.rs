@@ -1,6 +1,7 @@
 mod background;
 mod db;
 mod detection;
+mod foreground;
 mod models;
 mod monitor;
 mod optimizer;
@@ -12,19 +13,21 @@ mod session;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
+use std::time::Duration;
 
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, RunEvent, State};
 use tracing_subscriber::EnvFilter;
 
 use crate::background::BackgroundAppManager;
 use crate::db::DatabaseManager;
 use crate::detection::GameDetectionEngine;
+use crate::foreground::ForegroundFocusEngine;
 use crate::models::{
     ActivationMode, AppSettings, AuditLogEntry, BackgroundProcessItem, CockpitStatusPayload,
-    DatabaseHealthReport, DetectedGameInfo, ExecutableInspection, GameEntry, GamingModeState,
-    GracefulCloseOutcome, NewGameInput, OverlaySettings, OverlayWindowPayload, PerformanceProfile,
-    ProtectedApp, RecoveryReportItem, SafetyPolicySummary, SafetyTier, SessionLogEntry,
-    SystemMetricsSample, UpdateGameProfileInput,
+    DatabaseHealthReport, DetectedGameInfo, ExecutableInspection, ForegroundFocusInfo, GameEntry,
+    GamingModeState, GracefulCloseOutcome, NewGameInput, OverlaySettings, OverlayWindowPayload,
+    PerformanceProfile, ProtectedApp, RecoveryReportItem, SafetyPolicySummary, SafetyTier,
+    SessionLogEntry, SystemMetricsSample, UpdateGameProfileInput,
 };
 use crate::monitor::PerformanceMonitoringEngine;
 use crate::optimizer::OptimizationExecutionEngine;
@@ -35,6 +38,7 @@ struct RuntimeCoordinator {
     session: GameSessionManager,
     saw_active_game_process: bool,
     last_detected_game: Option<DetectedGameInfo>,
+    foreground_app: Option<ForegroundFocusInfo>,
 }
 
 struct AppState {
@@ -43,6 +47,7 @@ struct AppState {
     safety: AdaptiveSafetyEngine,
     detector: GameDetectionEngine,
     background: BackgroundAppManager,
+    foreground: ForegroundFocusEngine,
     runtime: Mutex<RuntimeCoordinator>,
 }
 
@@ -100,6 +105,79 @@ fn restore_session_snapshots(state: &AppState, session_id: Option<&str>) -> Vec<
     reports
 }
 
+fn sync_foreground_priority(state: &AppState) -> bool {
+    let (session_state, active_game_id, prev_pid, prev_status) = {
+        let Ok(runtime) = state.runtime.lock() else {
+            return false;
+        };
+        (
+            runtime.session.state,
+            runtime.session.active_game_id.clone(),
+            runtime.foreground_app.as_ref().map(|f| f.pid),
+            runtime.foreground_app.as_ref().map(|f| f.priority_status.clone()),
+        )
+    };
+
+    let games = state.db.list_games().unwrap_or_default();
+    let app_settings = match state.db.get_app_settings() {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let protected_apps = state.db.list_protected_apps().unwrap_or_default();
+
+    let session_active = session_state == GamingModeState::Active;
+    let session_safety_tier = active_game_id
+        .as_ref()
+        .and_then(|id| games.iter().find(|g| &g.id == id))
+        .map(|g| g.safety_tier)
+        .unwrap_or(SafetyTier::Standard);
+
+    let (fg_info, events) = state.foreground.sync_focus(
+        session_active,
+        app_settings.prioritize_foreground_app,
+        session_safety_tier,
+        &games,
+        &protected_apps,
+    );
+
+    for ev in &events {
+        let _ = state.db.record_audit(
+            "ForegroundFocusEngine",
+            &ev.action,
+            &ev.target,
+            ev.before_state.as_deref(),
+            ev.after_state.as_deref(),
+            &ev.outcome,
+        );
+    }
+
+    let next_pid = fg_info.as_ref().map(|f| f.pid);
+    let next_status = fg_info.as_ref().map(|f| f.priority_status.clone());
+
+    if let Ok(mut runtime) = state.runtime.lock() {
+        runtime.foreground_app = fg_info;
+    }
+
+    prev_pid != next_pid || prev_status != next_status || !events.is_empty()
+}
+
+fn release_foreground_priority(state: &AppState) {
+    let events = state.foreground.restore_active_lease();
+    for ev in &events {
+        let _ = state.db.record_audit(
+            "ForegroundFocusEngine",
+            &ev.action,
+            &ev.target,
+            ev.before_state.as_deref(),
+            ev.after_state.as_deref(),
+            &ev.outcome,
+        );
+    }
+    if let Ok(mut runtime) = state.runtime.lock() {
+        runtime.foreground_app = None;
+    }
+}
+
 fn build_overlay_payload(state: &AppState) -> Result<OverlayWindowPayload, String> {
     let runtime = state
         .runtime
@@ -130,6 +208,7 @@ fn build_overlay_payload(state: &AppState) -> Result<OverlayWindowPayload, Strin
         settings,
         metrics,
         active_game_name: active_game.map(|g| g.display_name),
+        foreground_app_name: runtime.foreground_app.as_ref().map(|f| f.display_name.clone()),
         safety_tier: tier,
     })
 }
@@ -204,6 +283,7 @@ fn build_cockpit_payload(state: &AppState) -> Result<CockpitStatusPayload, Strin
         gaming_mode_state: runtime.session.state,
         active_game,
         detected_game: runtime.last_detected_game.clone(),
+        foreground_app: runtime.foreground_app.clone(),
         pending_hybrid_game,
         active_safety_tier,
         overlay_status,
@@ -212,6 +292,7 @@ fn build_cockpit_payload(state: &AppState) -> Result<CockpitStatusPayload, Strin
         protected_apps_count: protected_apps.len(),
         background_candidates_count,
         focus_dnd_enabled: app_settings.focus_dnd_enabled,
+        prioritize_foreground_app: app_settings.prioritize_foreground_app,
         activation_mode: app_settings.default_activation_mode,
         session_id: runtime.session.session_id.clone(),
         session_started_at: runtime.session.started_at.map(|t| t.to_rfc3339()),
@@ -338,6 +419,7 @@ fn poll_runtime_tick(
     }
 
     if let Some((sid, log)) = completed_session {
+        release_foreground_priority(&state);
         let _ = restore_session_snapshots(&state, Some(&sid));
         let _ = state.db.record_session_log(&log);
         let _ = state.db.record_audit(
@@ -350,6 +432,7 @@ fn poll_runtime_tick(
         );
     }
 
+    let _ = sync_foreground_priority(&state);
     sync_overlay_from_state(&app, &state);
     build_cockpit_payload(&state)
 }
@@ -371,13 +454,17 @@ fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
 
 #[tauri::command]
 fn update_app_settings(
+    app: AppHandle,
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    state
+    let saved = state
         .db
         .update_app_settings(&settings)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = sync_foreground_priority(&state);
+    sync_overlay_from_state(&app, &state);
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -637,7 +724,9 @@ fn set_gaming_mode_manual(
                 &format!("{} {}", policy.reason, opt_note),
             )
             .map_err(|e| e.to_string())?;
+        let _ = sync_foreground_priority(&state);
     } else {
+        release_foreground_priority(&state);
         let (ending_sid, maybe_log) = {
             let mut runtime = state
                 .runtime
@@ -677,6 +766,7 @@ fn suspend_gaming_mode(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<CockpitStatusPayload, String> {
+    release_foreground_priority(&state);
     {
         let mut runtime = state
             .runtime
@@ -722,6 +812,7 @@ fn resume_gaming_mode(
             "Session resumed by user",
         )
         .map_err(|e| e.to_string())?;
+    let _ = sync_foreground_priority(&state);
     sync_overlay_from_state(&app, &state);
     build_cockpit_payload(&state)
 }
@@ -906,17 +997,37 @@ pub fn run() {
         safety: AdaptiveSafetyEngine,
         detector: GameDetectionEngine::new(),
         background: BackgroundAppManager::new(),
+        foreground: ForegroundFocusEngine::new(),
         runtime: Mutex::new(RuntimeCoordinator {
             session: GameSessionManager::new(),
             saw_active_game_process: false,
             last_detected_game: None,
+            foreground_app: None,
         }),
     };
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(|app| {
             let state = app.state::<AppState>();
             sync_overlay_from_state(app.handle(), &state);
+
+            // Background 1 Hz foreground tracker keeps priority shifting active even when minimized.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(1000));
+                let Some(state) = handle.try_state::<AppState>() else {
+                    break;
+                };
+                let is_active = state
+                    .runtime
+                    .lock()
+                    .map(|r| r.session.state == GamingModeState::Active)
+                    .unwrap_or(false);
+                if is_active && sync_foreground_priority(&state) {
+                    sync_overlay_from_state(&handle, &state);
+                }
+            });
+
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())
@@ -955,6 +1066,14 @@ pub fn run() {
             backup_database,
             reset_configuration,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Achlys Mode");
+        .build(tauri::generate_context!())
+        .expect("error while building Achlys Mode");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            if let Some(state) = app_handle.try_state::<AppState>() {
+                release_foreground_priority(&state);
+            }
+        }
+    });
 }

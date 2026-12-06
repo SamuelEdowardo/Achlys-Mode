@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { PlayIcon, RestoreIcon, ShieldIcon } from '../components/Icons';
 import { StatusBadge, type BadgeTone } from '../components/StatusBadge';
 import type {
+  AppSettings,
   CockpitStatusPayload,
   GameEntry,
   GamingModeState,
@@ -13,10 +14,12 @@ import type {
 interface CockpitViewProps {
   status: CockpitStatusPayload | null;
   games: GameEntry[];
+  appSettings: AppSettings;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
   onToggleGamingMode: (activate: boolean, gameId: string | null) => Promise<void>;
+  onUpdateSettings: (next: AppSettings) => Promise<void>;
   onSuspend: () => Promise<void>;
   onResume: () => Promise<void>;
   onRespondHybrid: (gameId: string, approve: boolean) => Promise<void>;
@@ -73,10 +76,12 @@ function formatElapsed(startedAtIso: string | null, nowMs: number): string | nul
 export function CockpitView({
   status,
   games,
+  appSettings,
   loading,
   error,
   onRetry,
   onToggleGamingMode,
+  onUpdateSettings,
   onSuspend,
   onResume,
   onRespondHybrid,
@@ -296,10 +301,34 @@ export function CockpitView({
             <p className="m-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
               {status?.activeGame
                 ? `Active target: ${status.activeGame.displayName} (${status.activeGame.performanceProfile})`
-                : status?.detectedGame
-                  ? `Running process detected: ${status.detectedGame.displayName} (PID ${status.detectedGame.pid})`
-                  : 'No active game detected. Ready for manual activation.'}
+                : isActiveOrRecoverable
+                  ? 'Active target: Manual Focus Session (works without a game running)'
+                  : status?.detectedGame
+                    ? `Running process detected: ${status.detectedGame.displayName} (PID ${status.detectedGame.pid})`
+                    : 'No game required. Activate manually to prioritize any focused app window.'}
             </p>
+            {isActiveOrRecoverable && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span style={{ color: 'var(--text-muted)' }}>Active Foreground App:</span>
+                {status?.foregroundApp ? (
+                  <>
+                    <span className="font-mono-data font-medium" style={{ color: 'var(--text-primary)' }}>
+                      {status.foregroundApp.displayName}
+                    </span>
+                    <StatusBadge
+                      tone={status.foregroundApp.priorityApplied ? 'safe' : 'warn'}
+                      label={status.foregroundApp.priorityStatus}
+                    />
+                  </>
+                ) : (
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    {appSettings.prioritizeForegroundApp
+                      ? 'Standby: focus another window to prioritize it'
+                      : 'Foreground prioritization paused'}
+                  </span>
+                )}
+              </div>
+            )}
             {status?.lastErrorMessage && (
               <p role="alert" className="m-0 text-xs" style={{ color: 'var(--status-danger-fg)' }}>
                 {status.lastErrorMessage}
@@ -309,13 +338,13 @@ export function CockpitView({
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
             {!isActiveOrRecoverable && (
-              <div className="flex flex-col gap-1 min-w-[210px]">
+              <div className="flex flex-col gap-1 min-w-[230px]">
                 <label
                   htmlFor="cockpit-game-select"
                   className="text-xs font-medium"
                   style={{ color: 'var(--text-secondary)' }}
                 >
-                  Target Game Profile
+                  Target Profile (Optional Game)
                 </label>
                 <select
                   id="cockpit-game-select"
@@ -323,7 +352,7 @@ export function CockpitView({
                   onChange={(e) => setSelectedGameId(e.target.value)}
                   className="input-control"
                 >
-                  <option value="">System Default (Standard)</option>
+                  <option value="">General Focus (No Game)</option>
                   {games.map((g) => (
                     <option key={g.id} value={g.id}>
                       {g.displayName} ({g.safetyTier})
@@ -384,16 +413,16 @@ export function CockpitView({
         )}
 
         <div
-          className="pt-4 grid grid-cols-1 sm:grid-cols-2 gap-4"
+          className="pt-4 grid grid-cols-1 lg:grid-cols-3 gap-x-6 gap-y-3"
           style={{ borderTop: '1px solid var(--border-subtle)' }}
         >
           <div className="flex items-center justify-between gap-3">
             <span
-              className="text-sm inline-flex items-center gap-2"
+              className="text-sm inline-flex items-center gap-2 whitespace-nowrap"
               style={{ color: 'var(--text-secondary)' }}
             >
               <ShieldIcon />
-              <span>Adaptive Safety Policy</span>
+              <span>Safety Policy</span>
             </span>
             <StatusBadge
               tone={status?.activeSafetyTier === 'Standard' ? 'safe' : 'warn'}
@@ -401,13 +430,34 @@ export function CockpitView({
             />
           </div>
           <div className="flex items-center justify-between gap-3">
-            <span className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-              External Overlay Status
+            <span className="text-sm whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+              Overlay HUD
             </span>
             <StatusBadge
               tone={overlayTone(status?.overlayStatus ?? 'Disabled')}
               label={status?.overlayStatus ?? 'Disabled'}
             />
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-sm whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+              Foreground Window
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={appSettings.prioritizeForegroundApp}
+              onClick={() =>
+                void runAction(() =>
+                  onUpdateSettings({
+                    ...appSettings,
+                    prioritizeForegroundApp: !appSettings.prioritizeForegroundApp,
+                  })
+                )
+              }
+              className="btn-secondary min-h-[36px] px-3 text-xs"
+            >
+              {appSettings.prioritizeForegroundApp ? 'Focus Boost: ON' : 'Focus Boost: OFF'}
+            </button>
           </div>
         </div>
       </section>

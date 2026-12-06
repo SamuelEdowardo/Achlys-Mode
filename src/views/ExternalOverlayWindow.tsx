@@ -92,12 +92,12 @@ export function ExternalOverlayWindow() {
         <span className="text-[10px] font-semibold tracking-wider" style={{ color: '#38BDF8' }}>
           ACHLYS OVERLAY
         </span>
-        {payload?.activeGameName && payload.status === 'Enabled' && (
+        {(payload?.activeGameName || payload?.foregroundAppName) && payload.status === 'Enabled' && (
           <span
-            className="text-[10px] font-mono-data truncate max-w-[100px]"
+            className="text-[10px] font-mono-data truncate max-w-[110px]"
             style={{ color: '#6EE7B7' }}
           >
-            {payload.activeGameName}
+            {payload.activeGameName ?? payload.foregroundAppName}
           </span>
         )}
       </div>

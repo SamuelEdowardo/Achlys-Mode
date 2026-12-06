@@ -30,16 +30,20 @@ interface GamingModeViewProps {
 }
 
 const ACTIVATION_MODES: { value: ActivationMode; label: string; hint: string }[] = [
-  { value: 'Manual', label: 'Manual', hint: 'Activate and restore only when you trigger it.' },
+  {
+    value: 'Manual',
+    label: 'Manual',
+    hint: 'Activate manually anytime, even without a game open, to optimize focused apps and power.',
+  },
   {
     value: 'Automatic',
     label: 'Automatic',
-    hint: 'Automatically activates on registered game detection and restores on exit.',
+    hint: 'Automatically activates on registered game detection and also allows manual activation.',
   },
   {
     value: 'Hybrid',
     label: 'Hybrid',
-    hint: 'Prompts for explicit approval when a registered game is detected running.',
+    hint: 'Prompts for approval on registered games while supporting manual focus sessions anytime.',
   },
 ];
 
@@ -228,8 +232,8 @@ export function GamingModeView({
         </fieldset>
       </section>
 
-      {/* Focus & DND Control */}
-      <section aria-labelledby="focus-heading" className="surface-panel p-5 flex flex-col gap-3">
+      {/* Focus, DND & Foreground App Priority Control */}
+      <section aria-labelledby="focus-heading" className="surface-panel p-5 flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 id="focus-heading" className="m-0 text-base font-semibold">
@@ -249,6 +253,34 @@ export function GamingModeView({
             className="btn-secondary min-h-[44px] px-4"
           >
             {settings.focusDndEnabled ? 'Focus DND: ON' : 'Focus DND: OFF'}
+          </button>
+        </div>
+
+        <div
+          className="pt-4 flex flex-wrap items-center justify-between gap-3"
+          style={{ borderTop: '1px solid var(--border-subtle)' }}
+        >
+          <div className="max-w-2xl">
+            <h3 className="m-0 text-sm font-semibold">Prioritize Active Foreground Window</h3>
+            <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              When Achlys Mode is Active (even with no game open), grants reversible AboveNormal CPU priority to the focused window, skipping Protected Apps, Essential System processes, and Competitive anti-cheat titles.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.prioritizeForegroundApp}
+            onClick={() =>
+              onUpdateSettings({
+                ...settings,
+                prioritizeForegroundApp: !settings.prioritizeForegroundApp,
+              })
+            }
+            className="btn-secondary min-h-[44px] px-4"
+          >
+            {settings.prioritizeForegroundApp
+              ? 'Foreground Priority: ON'
+              : 'Foreground Priority: OFF'}
           </button>
         </div>
       </section>

@@ -89,6 +89,7 @@ export interface AppSettings {
   logLevel: string;
   confirmBeforeCloseApps: boolean;
   focusDndEnabled: boolean;
+  prioritizeForegroundApp: boolean;
 }
 
 export interface OverlaySettings {
@@ -202,11 +203,23 @@ export interface RecoveryReportItem {
   detail: string;
 }
 
+export interface ForegroundFocusInfo {
+  pid: number;
+  processName: string;
+  displayName: string;
+  exePath: string;
+  category: AppCategory;
+  safetyTier: SafetyTier;
+  priorityStatus: string;
+  priorityApplied: boolean;
+}
+
 export interface OverlayWindowPayload {
   status: OverlayStatus;
   settings: OverlaySettings;
   metrics: SystemMetricsSample;
   activeGameName: string | null;
+  foregroundAppName: string | null;
   safetyTier: SafetyTier;
 }
 
@@ -214,6 +227,7 @@ export interface CockpitStatusPayload {
   gamingModeState: GamingModeState;
   activeGame: GameEntry | null;
   detectedGame: DetectedGameInfo | null;
+  foregroundApp: ForegroundFocusInfo | null;
   pendingHybridGame: DetectedGameInfo | null;
   activeSafetyTier: SafetyTier;
   overlayStatus: OverlayStatus;
@@ -222,6 +236,7 @@ export interface CockpitStatusPayload {
   protectedAppsCount: number;
   backgroundCandidatesCount: number;
   focusDndEnabled: boolean;
+  prioritizeForegroundApp: boolean;
   activationMode: ActivationMode;
   sessionId: string | null;
   sessionStartedAt: string | null;

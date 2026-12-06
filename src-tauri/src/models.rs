@@ -188,6 +188,7 @@ pub struct AppSettings {
     pub log_level: String,
     pub confirm_before_close_apps: bool,
     pub focus_dnd_enabled: bool,
+    pub prioritize_foreground_app: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -332,11 +333,25 @@ pub struct RecoveryReportItem {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ForegroundFocusInfo {
+    pub pid: u32,
+    pub process_name: String,
+    pub display_name: String,
+    pub exe_path: String,
+    pub category: AppCategory,
+    pub safety_tier: SafetyTier,
+    pub priority_status: String,
+    pub priority_applied: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OverlayWindowPayload {
     pub status: OverlayStatus,
     pub settings: OverlaySettings,
     pub metrics: SystemMetricsSample,
     pub active_game_name: Option<String>,
+    pub foreground_app_name: Option<String>,
     pub safety_tier: SafetyTier,
 }
 
@@ -346,6 +361,7 @@ pub struct CockpitStatusPayload {
     pub gaming_mode_state: GamingModeState,
     pub active_game: Option<GameEntry>,
     pub detected_game: Option<DetectedGameInfo>,
+    pub foreground_app: Option<ForegroundFocusInfo>,
     pub pending_hybrid_game: Option<DetectedGameInfo>,
     pub active_safety_tier: SafetyTier,
     pub overlay_status: OverlayStatus,
@@ -354,6 +370,7 @@ pub struct CockpitStatusPayload {
     pub protected_apps_count: usize,
     pub background_candidates_count: usize,
     pub focus_dnd_enabled: bool,
+    pub prioritize_foreground_app: bool,
     pub activation_mode: ActivationMode,
     pub session_id: Option<String>,
     pub session_started_at: Option<String>,

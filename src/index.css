@@ -233,6 +233,7 @@
   color: var(--accent-on-primary);
   font-size: 0.875rem;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -260,6 +261,7 @@
   color: var(--text-primary);
   font-size: 0.875rem;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .btn-secondary:hover:not(:disabled) {
@@ -288,6 +290,7 @@
   color: var(--status-danger-fg);
   font-size: 0.875rem;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .btn-danger-outline:hover:not(:disabled) {

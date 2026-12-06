@@ -55,6 +55,7 @@ function defaultPreviewStore(): PreviewStore {
       logLevel: 'info',
       confirmBeforeCloseApps: true,
       focusDndEnabled: true,
+      prioritizeForegroundApp: true,
     },
     overlaySettings: {
       globalEnabled: false,
@@ -232,6 +233,7 @@ function buildPreviewCockpit(store: PreviewStore): CockpitStatusPayload {
     gamingModeState: store.gamingModeState,
     activeGame,
     detectedGame: null,
+    foregroundApp: null,
     pendingHybridGame: null,
     activeSafetyTier: tier,
     overlayStatus: resolvePreviewOverlayStatus(
@@ -245,6 +247,7 @@ function buildPreviewCockpit(store: PreviewStore): CockpitStatusPayload {
     protectedAppsCount: store.protectedApps.length,
     backgroundCandidatesCount: 0,
     focusDndEnabled: store.appSettings.focusDndEnabled,
+    prioritizeForegroundApp: store.appSettings.prioritizeForegroundApp,
     activationMode: store.appSettings.defaultActivationMode,
     sessionId: store.sessionId,
     sessionStartedAt: store.sessionStartedAt,
@@ -575,7 +578,7 @@ export const achlysApi = {
     const store = readPreviewStore();
     return {
       dbPath: '%LOCALAPPDATA%\\AchlysMode\\data\\achlys.db',
-      schemaVersion: 1,
+      schemaVersion: 2,
       integrityOk: true,
       integrityMessage: 'Preview storage active (SQLite runs in Tauri desktop backend)',
       corruptionRecovered: false,
@@ -758,6 +761,7 @@ export const achlysApi = {
       settings: store.overlaySettings,
       metrics: cockpit.latestMetrics,
       activeGameName: cockpit.activeGame?.displayName ?? null,
+      foregroundAppName: cockpit.foregroundApp?.displayName ?? null,
       safetyTier: cockpit.activeSafetyTier,
     };
   },
