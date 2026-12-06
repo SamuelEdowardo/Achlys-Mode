@@ -135,10 +135,7 @@ impl BackgroundAppManager {
                 let cpu = proc_info.cpu_usage().clamp(0.0, 100.0);
 
                 // Only LowPriority or BackgroundApps above minimal footprint become user recommendations.
-                let can_close = matches!(
-                    category,
-                    AppCategory::LowPriority | AppCategory::BackgroundApps
-                );
+                let can_close = crate::safety::AdaptiveSafetyEngine.can_request_graceful_close(category);
                 let recommendation_reason = match category {
                     AppCategory::LowPriority => Some(format!(
                         "Low-priority background helper using {mem_mib} MiB RAM"

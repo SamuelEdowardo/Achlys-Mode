@@ -52,6 +52,7 @@ pub enum PriorityEligibility {
     Eligible,
     MonitorOnlySystem,
     MonitorOnlyProtected,
+    MonitorOnlyExcluded,
     MonitorOnlySafety,
 }
 
@@ -77,12 +78,17 @@ pub fn evaluate_priority_eligibility(
     category: AppCategory,
     matched_game: Option<&GameEntry>,
     session_safety_tier: SafetyTier,
+    excluded_processes: &[String],
 ) -> (SafetyTier, PriorityEligibility) {
     if category == AppCategory::EssentialSystem {
         return (SafetyTier::Standard, PriorityEligibility::MonitorOnlySystem);
     }
     if category == AppCategory::ProtectedApps {
         return (SafetyTier::Standard, PriorityEligibility::MonitorOnlyProtected);
+    }
+    let lower_name = process_name.trim().to_ascii_lowercase();
+    if excluded_processes.iter().any(|p| p == &lower_name) {
+        return (SafetyTier::Standard, PriorityEligibility::MonitorOnlyExcluded);
     }
     if session_safety_tier != SafetyTier::Standard {
         return (session_safety_tier, PriorityEligibility::MonitorOnlySafety);
@@ -95,7 +101,6 @@ pub fn evaluate_priority_eligibility(
         return (SafetyTier::Standard, PriorityEligibility::Eligible);
     }
 
-    let lower_name = process_name.trim().to_ascii_lowercase();
     let lower_path = exe_path.trim().replace('/', "\\").to_ascii_lowercase();
     if COMPETITIVE_MARKERS
         .iter()
@@ -181,6 +186,7 @@ impl ForegroundFocusEngine {
         session_safety_tier: SafetyTier,
         games: &[GameEntry],
         protected_apps: &[ProtectedApp],
+        excluded_processes: &[String],
     ) -> (Option<ForegroundFocusInfo>, Vec<LeaseEvent>) {
         let mut events = Vec::new();
         let Ok(mut guard) = self.inner.lock() else {
@@ -225,6 +231,7 @@ impl ForegroundFocusEngine {
             category,
             matched_game,
             session_safety_tier,
+            excluded_processes,
         );
 
         let display_name = matched_game
@@ -259,6 +266,7 @@ impl ForegroundFocusEngine {
             let status_label = match eligibility {
                 PriorityEligibility::MonitorOnlySystem => "MonitorOnlySystem",
                 PriorityEligibility::MonitorOnlyProtected => "MonitorOnlyProtected",
+                PriorityEligibility::MonitorOnlyExcluded => "MonitorOnlyExcluded",
                 PriorityEligibility::MonitorOnlySafety => "MonitorOnlySafety",
                 PriorityEligibility::Eligible => "Eligible",
             };
@@ -593,6 +601,7 @@ mod tests {
             AppCategory::UnknownApps,
             None,
             SafetyTier::Standard,
+            &[],
         );
         assert_eq!(tier, SafetyTier::Competitive);
         assert_eq!(elig, PriorityEligibility::MonitorOnlySafety);
@@ -603,21 +612,33 @@ mod tests {
             AppCategory::EssentialSystem,
             None,
             SafetyTier::Standard,
+            &[],
         );
         assert_eq!(vgc_tier, SafetyTier::Standard);
         assert_eq!(vgc_elig, PriorityEligibility::MonitorOnlySystem);
     }
 
     #[test]
-    fn protected_apps_stay_untouched_while_normal_user_apps_qualify() {
+    fn protected_and_excluded_apps_stay_untouched_while_normal_user_apps_qualify() {
         let (_, prot_elig) = evaluate_priority_eligibility(
             "discord.exe",
             "C:\\Users\\demo\\AppData\\Local\\Discord\\app\\Discord.exe",
             AppCategory::ProtectedApps,
             None,
             SafetyTier::Standard,
+            &[],
         );
         assert_eq!(prot_elig, PriorityEligibility::MonitorOnlyProtected);
+
+        let (_, excluded_elig) = evaluate_priority_eligibility(
+            "chrome.exe",
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            AppCategory::BackgroundApps,
+            None,
+            SafetyTier::Standard,
+            &["chrome.exe".to_string()],
+        );
+        assert_eq!(excluded_elig, PriorityEligibility::MonitorOnlyExcluded);
 
         let (_, browser_elig) = evaluate_priority_eligibility(
             "msedge.exe",
@@ -625,6 +646,7 @@ mod tests {
             AppCategory::BackgroundApps,
             None,
             SafetyTier::Standard,
+            &["chrome.exe".to_string()],
         );
         assert_eq!(browser_elig, PriorityEligibility::Eligible);
     }

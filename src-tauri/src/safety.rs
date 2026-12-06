@@ -1,23 +1,8 @@
+use crate::background::BackgroundAppManager;
 use crate::models::{
     AppCategory, GamingModeState, OverlaySettings, OverlayStatus, PolicyCheckResult, ProtectedApp,
     SafetyTier,
 };
-
-const ESSENTIAL_SYSTEM_PROCESSES: &[&str] = &[
-    "system",
-    "smss.exe",
-    "csrss.exe",
-    "wininit.exe",
-    "services.exe",
-    "lsass.exe",
-    "svchost.exe",
-    "winlogon.exe",
-    "explorer.exe",
-    "dwm.exe",
-    "vgk.sys",
-    "vgc.exe",
-    "vanguard",
-];
 
 pub struct AdaptiveSafetyEngine;
 
@@ -78,25 +63,13 @@ impl AdaptiveSafetyEngine {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn classify_process(
         &self,
         process_name: &str,
         protected_apps: &[ProtectedApp],
     ) -> AppCategory {
-        let lower = process_name.trim().to_ascii_lowercase();
-        if ESSENTIAL_SYSTEM_PROCESSES
-            .iter()
-            .any(|sys_proc| *sys_proc == lower)
-        {
-            return AppCategory::EssentialSystem;
-        }
-        if protected_apps
-            .iter()
-            .any(|p| p.process_name.to_ascii_lowercase() == lower)
-        {
-            return AppCategory::ProtectedApps;
-        }
-        AppCategory::UnknownApps
+        BackgroundAppManager::classify_process(process_name, protected_apps)
     }
 
     pub fn can_request_graceful_close(&self, category: AppCategory) -> bool {
@@ -121,6 +94,8 @@ mod tests {
             show_vram: false,
             show_temp: false,
             show_fps: false,
+            monitor_index: 0,
+            hud_scale: "compact".to_string(),
         };
 
         let result = engine.evaluate_gaming_activation(SafetyTier::Competitive, &overlay, None);
@@ -140,6 +115,8 @@ mod tests {
             show_vram: true,
             show_temp: true,
             show_fps: false,
+            monitor_index: 0,
+            hud_scale: "compact".to_string(),
         };
 
         let result = engine.evaluate_gaming_activation(

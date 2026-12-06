@@ -170,7 +170,7 @@ export function CockpitView({
     <>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
-          <span className="telemetry-kicker block">CONTROL // SESSION ENGINE</span>
+          <span className="telemetry-kicker block">ABYSS // SESSION CORE</span>
           <h1
             className="m-0 font-semibold"
             style={{ fontSize: 'clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem)' }}
@@ -178,9 +178,10 @@ export function CockpitView({
             Cockpit
           </h1>
         </div>
-        <p className="m-0 text-xs font-mono-data" style={{ color: 'var(--text-muted)' }}>
-          Activation mode: {status?.activationMode ?? 'Manual'}
-        </p>
+        <div className="flex flex-wrap items-center gap-3 text-xs font-mono-data" style={{ color: 'var(--text-muted)' }}>
+          <span>Activation: {status?.activationMode ?? 'Manual'}</span>
+          <span>Hotkey: {status?.globalHotkeyLabel ?? 'Alt+Shift+A'}</span>
+        </div>
       </div>
 
       {/* Conditional Crash Recovery Banner */}
@@ -319,6 +320,26 @@ export function CockpitView({
                       tone={status.foregroundApp.priorityApplied ? 'safe' : 'warn'}
                       label={status.foregroundApp.priorityStatus}
                     />
+                    {status.foregroundApp.priorityApplied && (
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => {
+                          const proc = status.foregroundApp!.processName.toLowerCase();
+                          if (!appSettings.focusExcludedProcesses.includes(proc)) {
+                            void runAction(() =>
+                              onUpdateSettings({
+                                ...appSettings,
+                                focusExcludedProcesses: [...appSettings.focusExcludedProcesses, proc],
+                              })
+                            );
+                          }
+                        }}
+                        className="btn-secondary min-h-[28px] px-2 py-1 text-[11px]"
+                      >
+                        Exclude App
+                      </button>
+                    )}
                   </>
                 ) : (
                   <span style={{ color: 'var(--text-secondary)' }}>

@@ -1,4 +1,4 @@
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
 
 pub const SCHEMA_V1_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS app_settings (
     confirm_before_close_apps INTEGER NOT NULL DEFAULT 1,
     focus_dnd_enabled INTEGER NOT NULL DEFAULT 1,
     prioritize_foreground_app INTEGER NOT NULL DEFAULT 1,
+    minimize_to_tray INTEGER NOT NULL DEFAULT 1,
+    global_hotkey_enabled INTEGER NOT NULL DEFAULT 1,
+    focus_excluded_processes TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
 );
 
@@ -53,6 +56,8 @@ CREATE TABLE IF NOT EXISTS overlay_settings (
     show_vram INTEGER NOT NULL DEFAULT 0,
     show_temp INTEGER NOT NULL DEFAULT 0,
     show_fps INTEGER NOT NULL DEFAULT 0,
+    monitor_index INTEGER NOT NULL DEFAULT 0,
+    hud_scale TEXT NOT NULL DEFAULT 'compact',
     updated_at TEXT NOT NULL
 );
 

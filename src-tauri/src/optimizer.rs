@@ -162,6 +162,10 @@ impl OptimizationExecutionEngine {
             created_at: Utc::now().to_rfc3339(),
         }))
     }
+
+    pub fn sync_windows_startup(enabled: bool) -> Result<String, String> {
+        sync_windows_run_entry(enabled)
+    }
 }
 
 fn power_guid_for_profile(profile: PerformanceProfile) -> &'static str {
@@ -382,4 +386,70 @@ fn read_active_power_guid() -> Result<String, String> {
 #[cfg(not(windows))]
 fn write_active_power_guid(_guid_str: &str) -> Result<(), String> {
     Err("Windows PowrProf API requires Windows OS.".to_string())
+}
+
+#[cfg(windows)]
+fn sync_windows_run_entry(enabled: bool) -> Result<String, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+        KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+
+    let mut hkey = HKEY::default();
+    let status = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            0,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut hkey,
+            None,
+        )
+    };
+    if status.is_err() {
+        return Err(format!("Unable to open Windows Run key: {:?}", status));
+    }
+
+    let result = if enabled {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let command = format!("\"{}\" --minimized", exe.to_string_lossy());
+        let wide: Vec<u16> = std::ffi::OsStr::new(&command)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let bytes = unsafe {
+            std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2)
+        };
+        let set_status = unsafe {
+            RegSetValueExW(hkey, w!("AchlysMode"), 0, REG_SZ, Some(bytes))
+        };
+        if set_status.is_ok() {
+            Ok("Startup entry registered in HKCU Run.".to_string())
+        } else {
+            Err(format!("Failed to write startup value: {:?}", set_status))
+        }
+    } else {
+        let del_status = unsafe { RegDeleteValueW(hkey, w!("AchlysMode")) };
+        if del_status.is_ok() || del_status == ERROR_FILE_NOT_FOUND {
+            Ok("Startup entry cleared from HKCU Run.".to_string())
+        } else {
+            Err(format!("Failed to delete startup value: {:?}", del_status))
+        }
+    };
+
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    result
+}
+
+#[cfg(not(windows))]
+fn sync_windows_run_entry(_enabled: bool) -> Result<String, String> {
+    Err("Windows Startup registry requires Windows OS.".to_string())
 }

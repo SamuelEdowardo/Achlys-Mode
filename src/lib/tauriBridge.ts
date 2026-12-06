@@ -6,10 +6,12 @@ import type {
   BackgroundProcessItem,
   CockpitStatusPayload,
   DatabaseHealthReport,
+  DiscoveredGameCandidate,
   ExecutableInspection,
   GameEntry,
   GamingModeState,
   GracefulCloseOutcome,
+  MonitorDescriptor,
   NewGameInput,
   OverlaySettings,
   OverlayStatus,
@@ -56,6 +58,9 @@ function defaultPreviewStore(): PreviewStore {
       confirmBeforeCloseApps: true,
       focusDndEnabled: true,
       prioritizeForegroundApp: true,
+      minimizeToTray: true,
+      globalHotkeyEnabled: true,
+      focusExcludedProcesses: [],
     },
     overlaySettings: {
       globalEnabled: false,
@@ -67,6 +72,8 @@ function defaultPreviewStore(): PreviewStore {
       showVram: false,
       showTemp: false,
       showFps: false,
+      monitorIndex: 0,
+      hudScale: 'compact',
     },
     protectedApps: [
       {
@@ -248,6 +255,8 @@ function buildPreviewCockpit(store: PreviewStore): CockpitStatusPayload {
     backgroundCandidatesCount: 0,
     focusDndEnabled: store.appSettings.focusDndEnabled,
     prioritizeForegroundApp: store.appSettings.prioritizeForegroundApp,
+    trayEnabled: store.appSettings.minimizeToTray,
+    globalHotkeyLabel: store.appSettings.globalHotkeyEnabled ? 'Alt+Shift+A' : 'Disabled',
     activationMode: store.appSettings.defaultActivationMode,
     sessionId: store.sessionId,
     sessionStartedAt: store.sessionStartedAt,
@@ -357,6 +366,28 @@ export const achlysApi = {
       return invoke<ExecutableInspection>('inspect_executable', { exePath });
     }
     return previewInspectExecutable(exePath);
+  },
+
+  async scanInstalledGames(): Promise<DiscoveredGameCandidate[]> {
+    if (isTauriRuntime()) {
+      return invoke<DiscoveredGameCandidate[]>('scan_installed_games');
+    }
+    return [];
+  },
+
+  async listMonitors(): Promise<MonitorDescriptor[]> {
+    if (isTauriRuntime()) {
+      return invoke<MonitorDescriptor[]>('list_monitors');
+    }
+    return [
+      {
+        index: 1,
+        name: 'Primary Display (1920x1080)',
+        width: 1920,
+        height: 1080,
+        isPrimary: true,
+      },
+    ];
   },
 
   async listGames(): Promise<GameEntry[]> {
@@ -578,7 +609,7 @@ export const achlysApi = {
     const store = readPreviewStore();
     return {
       dbPath: '%LOCALAPPDATA%\\AchlysMode\\data\\achlys.db',
-      schemaVersion: 2,
+      schemaVersion: 3,
       integrityOk: true,
       integrityMessage: 'Preview storage active (SQLite runs in Tauri desktop backend)',
       corruptionRecovered: false,

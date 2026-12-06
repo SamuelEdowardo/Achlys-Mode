@@ -97,6 +97,7 @@ export function GamingModeView({
   const [confirmTarget, setConfirmTarget] = useState<BackgroundProcessItem | null>(null);
   const [bgFeedback, setBgFeedback] = useState<string | null>(null);
   const [closingPid, setClosingPid] = useState<number | null>(null);
+  const [excludeInput, setExcludeInput] = useState('');
 
   const filteredProcesses = backgroundProcesses.filter((item) =>
     categoryFilter === 'ALL' ? true : item.category === categoryFilter
@@ -139,7 +140,7 @@ export function GamingModeView({
   return (
     <>
       <div>
-        <span className="telemetry-kicker block">SAFETY // OPTIMIZATION</span>
+        <span className="telemetry-kicker block">DAEMON // SAFETY POLICIES</span>
         <h1
           className="m-0 font-semibold"
           style={{ fontSize: 'clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem)' }}
@@ -282,6 +283,71 @@ export function GamingModeView({
               ? 'Foreground Priority: ON'
               : 'Foreground Priority: OFF'}
           </button>
+        </div>
+
+        <div
+          className="pt-4 flex flex-col gap-3"
+          style={{ borderTop: '1px solid var(--border-subtle)' }}
+        >
+          <div>
+            <h3 className="m-0 text-sm font-semibold">Foreground Focus Exclusions</h3>
+            <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              Processes listed here remain at default Windows priority even when Focus Boost is active.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <label htmlFor="focus-exclude-input" className="visually-hidden">
+              Process name to exclude from foreground boost
+            </label>
+            <input
+              id="focus-exclude-input"
+              type="text"
+              value={excludeInput}
+              onChange={(e) => setExcludeInput(e.target.value)}
+              placeholder="e.g. chrome.exe"
+              className="input-control max-w-xs"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const clean = excludeInput.trim().toLowerCase();
+                if (!clean) return;
+                if (!settings.focusExcludedProcesses.includes(clean)) {
+                  void onUpdateSettings({
+                    ...settings,
+                    focusExcludedProcesses: [...settings.focusExcludedProcesses, clean],
+                  });
+                }
+                setExcludeInput('');
+              }}
+              className="btn-secondary"
+            >
+              Add Exclusion
+            </button>
+          </div>
+          {settings.focusExcludedProcesses.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {settings.focusExcludedProcesses.map((proc) => (
+                <button
+                  key={proc}
+                  type="button"
+                  onClick={() =>
+                    void onUpdateSettings({
+                      ...settings,
+                      focusExcludedProcesses: settings.focusExcludedProcesses.filter(
+                        (p) => p !== proc
+                      ),
+                    })
+                  }
+                  className="btn-secondary min-h-[32px] px-2.5 py-1 text-xs font-mono-data"
+                  title={`Remove ${proc} exclusion`}
+                >
+                  <span>{proc}</span>
+                  <span style={{ color: 'var(--accent-text)' }}>x</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 

@@ -169,6 +169,28 @@ pub struct DetectedGameInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DiscoveredGameCandidate {
+    pub display_name: String,
+    pub exe_path: String,
+    pub source: String,
+    pub suggested_safety_tier: SafetyTier,
+    pub suggested_performance_profile: PerformanceProfile,
+    pub signals: Vec<String>,
+    pub already_registered: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorDescriptor {
+    pub index: usize,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub is_primary: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExecutableInspection {
     pub suggested_name: String,
     pub suggested_safety_tier: SafetyTier,
@@ -189,6 +211,9 @@ pub struct AppSettings {
     pub confirm_before_close_apps: bool,
     pub focus_dnd_enabled: bool,
     pub prioritize_foreground_app: bool,
+    pub minimize_to_tray: bool,
+    pub global_hotkey_enabled: bool,
+    pub focus_excluded_processes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -203,6 +228,8 @@ pub struct OverlaySettings {
     pub show_vram: bool,
     pub show_temp: bool,
     pub show_fps: bool,
+    pub monitor_index: usize,
+    pub hud_scale: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -371,6 +398,8 @@ pub struct CockpitStatusPayload {
     pub background_candidates_count: usize,
     pub focus_dnd_enabled: bool,
     pub prioritize_foreground_app: bool,
+    pub tray_enabled: bool,
+    pub global_hotkey_label: String,
     pub activation_mode: ActivationMode,
     pub session_id: Option<String>,
     pub session_started_at: Option<String>,

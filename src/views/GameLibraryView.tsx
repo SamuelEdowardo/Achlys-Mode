@@ -4,6 +4,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { achlysApi, isTauriRuntime, pickGameExecutable } from '../lib/tauriBridge';
 import type {
   DetectedGameInfo,
+  DiscoveredGameCandidate,
   ExecutableInspection,
   GameEntry,
   NewGameInput,
@@ -45,6 +46,11 @@ export function GameLibraryView({
   const [inspection, setInspection] = useState<ExecutableInspection | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const [scanningGames, setScanningGames] = useState(false);
+  const [discovered, setDiscovered] = useState<DiscoveredGameCandidate[] | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [importingPath, setImportingPath] = useState<string | null>(null);
 
   const filtered = games.filter((g) => {
     const q = search.trim().toLowerCase();
@@ -168,11 +174,45 @@ export function GameLibraryView({
     }
   }
 
+  async function handleScanInstalledGames() {
+    setScanningGames(true);
+    setScanError(null);
+    try {
+      const items = await achlysApi.scanInstalledGames();
+      setDiscovered(items);
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanningGames(false);
+    }
+  }
+
+  async function handleImportCandidate(candidate: DiscoveredGameCandidate) {
+    setImportingPath(candidate.exePath);
+    try {
+      await onAddGame({
+        displayName: candidate.displayName,
+        exePath: candidate.exePath,
+        safetyTier: candidate.suggestedSafetyTier,
+        performanceProfile: candidate.suggestedPerformanceProfile,
+      });
+      setDiscovered((prev) =>
+        prev
+          ? prev.map((item) =>
+              item.exePath === candidate.exePath ? { ...item, alreadyRegistered: true } : item
+            )
+          : null
+      );
+    } finally {
+      setImportingPath(null);
+    }
+  }
+
   return (
     <>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <span className="telemetry-kicker block">LIBRARY // EXECUTABLES</span>
+          <span className="telemetry-kicker block">ARSENAL // EXECUTABLE REGISTRY</span>
           <h1
             className="m-0 font-semibold"
             style={{ fontSize: 'clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem)' }}
@@ -183,17 +223,91 @@ export function GameLibraryView({
             Register Windows game executables and bind each game to an Adaptive Safety profile.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setFormError(null);
-            setAddModalOpen(true);
-          }}
-          className="btn-primary"
-        >
-          Add Game (.exe)
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={scanningGames}
+            onClick={handleScanInstalledGames}
+            className="btn-secondary"
+          >
+            {scanningGames ? 'Scanning Libraries...' : 'Scan Installed Games'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFormError(null);
+              setAddModalOpen(true);
+            }}
+            className="btn-primary"
+          >
+            Add Game (.exe)
+          </button>
+        </div>
       </div>
+
+      {(discovered !== null || scanError) && (
+        <section aria-labelledby="scan-discovery-heading" className="surface-panel p-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="scan-discovery-heading" className="m-0 text-sm font-semibold">
+              Local Library Discovery (Steam, Epic Games, Roblox)
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setDiscovered(null);
+                setScanError(null);
+              }}
+              className="btn-secondary min-h-[32px] px-2.5 text-xs"
+            >
+              Close
+            </button>
+          </div>
+          {scanError ? (
+            <p role="alert" className="m-0 text-xs" style={{ color: 'var(--status-danger-fg)' }}>
+              Scan failed: {scanError}
+            </p>
+          ) : discovered && discovered.length === 0 ? (
+            <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              No local Steam, Epic Games, or Roblox manifests found. Use Add Game (.exe) for custom paths.
+            </p>
+          ) : (
+            <ul className="list-none m-0 p-0 flex flex-col gap-2">
+              {discovered?.map((item) => (
+                <li
+                  key={item.exePath}
+                  className="p-3 border flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  style={{ borderRadius: 'var(--radius-sm)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold">{item.displayName}</span>
+                      <StatusBadge
+                        tone={item.suggestedSafetyTier === 'Standard' ? 'safe' : 'warn'}
+                        label={`${item.source}: ${item.suggestedSafetyTier}`}
+                      />
+                    </div>
+                    <span className="text-xs font-mono-data truncate" style={{ color: 'var(--text-muted)' }}>
+                      {item.exePath}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={item.alreadyRegistered || importingPath === item.exePath}
+                    onClick={() => handleImportCandidate(item)}
+                    className={item.alreadyRegistered ? 'btn-secondary text-xs' : 'btn-primary text-xs'}
+                  >
+                    {item.alreadyRegistered
+                      ? 'Registered'
+                      : importingPath === item.exePath
+                        ? 'Importing...'
+                        : 'Import Game'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {launchError && (
         <div

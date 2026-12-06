@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { StatusBadge } from '../components/StatusBadge';
 import type {
   GameEntry,
+  MonitorDescriptor,
   OverlaySettings,
   OverlayStatus,
   SafetyTier,
@@ -11,6 +12,7 @@ import type {
 interface OverlaySettingsViewProps {
   settings: OverlaySettings;
   games: GameEntry[];
+  monitors: MonitorDescriptor[];
   activeSafetyTier: SafetyTier;
   liveStatus: OverlayStatus;
   onUpdate: (next: OverlaySettings) => Promise<void>;
@@ -25,11 +27,12 @@ const POSITIONS: { id: OverlaySettings['position']; label: string }[] = [
 ];
 
 const PREVIEW_TEXT_SHADOW =
-  '0 1px 2px #05080D, 0 -1px 2px #05080D, 1px 0 2px #05080D, -1px 0 2px #05080D, 0 0 6px rgba(5, 8, 13, 0.92)';
+  '0 1px 2px #050304, 0 -1px 2px #050304, 1px 0 2px #050304, -1px 0 2px #050304, 0 0 6px rgba(5, 3, 4, 0.94)';
 
 export function OverlaySettingsView({
   settings,
   games,
+  monitors,
   activeSafetyTier,
   liveStatus,
   onUpdate,
@@ -58,7 +61,7 @@ export function OverlaySettingsView({
   return (
     <>
       <div>
-        <span className="telemetry-kicker block">HUD // EXTERNAL WINDOW</span>
+        <span className="telemetry-kicker block">HUD // VOID OVERLAY</span>
         <h1
           className="m-0 font-semibold"
           style={{ fontSize: 'clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem)' }}
@@ -186,6 +189,42 @@ export function OverlaySettingsView({
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="overlay-monitor-select" className="text-xs font-semibold">
+                Target Monitor
+              </label>
+              <select
+                id="overlay-monitor-select"
+                value={settings.monitorIndex}
+                onChange={(e) => onUpdate({ ...settings, monitorIndex: Number(e.target.value) })}
+                className="input-control"
+              >
+                <option value={0}>Follow Active / Primary Display</option>
+                {monitors.map((mon) => (
+                  <option key={mon.index} value={mon.index}>
+                    Display {mon.index}: {mon.name} {mon.isPrimary ? '(Primary)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="overlay-scale-select" className="text-xs font-semibold">
+                HUD Scale
+              </label>
+              <select
+                id="overlay-scale-select"
+                value={settings.hudScale}
+                onChange={(e) => onUpdate({ ...settings, hudScale: e.target.value })}
+                className="input-control"
+              >
+                <option value="compact">Compact (204x138)</option>
+                <option value="standard">Standard (236x162)</option>
+              </select>
+            </div>
+          </div>
+
           <fieldset className="border-0 m-0 p-0 flex flex-col gap-2">
             <legend className="text-xs font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
               Displayed Telemetry Channels
@@ -236,7 +275,7 @@ export function OverlaySettingsView({
             style={{
               borderRadius: 'var(--radius-md)',
               borderColor: 'var(--border-subtle)',
-              background: 'linear-gradient(135deg, #0B0E14 0%, #0B0E14 50%, #F1F5F9 50%, #FFFFFF 100%)',
+              background: 'linear-gradient(135deg, #090608 0%, #090608 50%, #EFE8EC 50%, #FFFFFF 100%)',
               alignItems: alignBottom ? 'flex-end' : 'flex-start',
               justifyContent: alignRight ? 'flex-end' : 'flex-start',
             }}
@@ -247,12 +286,12 @@ export function OverlaySettingsView({
               }`}
               style={{
                 backgroundColor: 'transparent',
-                color: '#F8FAFC',
+                color: '#F5EEF2',
                 opacity: settings.opacityPct / 100,
                 textShadow: PREVIEW_TEXT_SHADOW,
               }}
             >
-              <span className="text-[10px] font-semibold tracking-wider" style={{ color: '#38BDF8' }}>
+              <span className="text-[10px] font-semibold tracking-wider" style={{ color: '#FB7185' }}>
                 ACHLYS OVERLAY ({settings.globalEnabled ? 'ENABLED' : 'OFF'})
               </span>
               <div

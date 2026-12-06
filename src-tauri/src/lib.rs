@@ -12,10 +12,13 @@ mod session;
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager, RunEvent, State};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tracing_subscriber::EnvFilter;
 
 use crate::background::BackgroundAppManager;
@@ -24,15 +27,20 @@ use crate::detection::GameDetectionEngine;
 use crate::foreground::ForegroundFocusEngine;
 use crate::models::{
     ActivationMode, AppSettings, AuditLogEntry, BackgroundProcessItem, CockpitStatusPayload,
-    DatabaseHealthReport, DetectedGameInfo, ExecutableInspection, ForegroundFocusInfo, GameEntry,
-    GamingModeState, GracefulCloseOutcome, NewGameInput, OverlaySettings, OverlayWindowPayload,
-    PerformanceProfile, ProtectedApp, RecoveryReportItem, SafetyPolicySummary, SafetyTier,
-    SessionLogEntry, SystemMetricsSample, UpdateGameProfileInput,
+    DatabaseHealthReport, DetectedGameInfo, DiscoveredGameCandidate, ExecutableInspection,
+    ForegroundFocusInfo, GameEntry, GamingModeState, GracefulCloseOutcome, MonitorDescriptor,
+    NewGameInput, OverlaySettings, OverlayWindowPayload, PerformanceProfile, ProtectedApp,
+    RecoveryReportItem, SafetyPolicySummary, SafetyTier, SessionLogEntry, SystemMetricsSample,
+    UpdateGameProfileInput,
 };
 use crate::monitor::PerformanceMonitoringEngine;
 use crate::optimizer::OptimizationExecutionEngine;
 use crate::safety::AdaptiveSafetyEngine;
 use crate::session::GameSessionManager;
+
+static MINIMIZE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+static HOTKEY_ENABLED: AtomicBool = AtomicBool::new(true);
+static EXITING_APP: AtomicBool = AtomicBool::new(false);
 
 struct RuntimeCoordinator {
     session: GameSessionManager,
@@ -138,6 +146,7 @@ fn sync_foreground_priority(state: &AppState) -> bool {
         session_safety_tier,
         &games,
         &protected_apps,
+        &app_settings.focus_excluded_processes,
     );
 
     for ev in &events {
@@ -293,6 +302,12 @@ fn build_cockpit_payload(state: &AppState) -> Result<CockpitStatusPayload, Strin
         background_candidates_count,
         focus_dnd_enabled: app_settings.focus_dnd_enabled,
         prioritize_foreground_app: app_settings.prioritize_foreground_app,
+        tray_enabled: app_settings.minimize_to_tray,
+        global_hotkey_label: if app_settings.global_hotkey_enabled {
+            "Alt+Shift+A".to_string()
+        } else {
+            "Disabled".to_string()
+        },
         activation_mode: app_settings.default_activation_mode,
         session_id: runtime.session.session_id.clone(),
         session_started_at: runtime.session.started_at.map(|t| t.to_rfc3339()),
@@ -458,13 +473,53 @@ fn update_app_settings(
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
+    let prev = state.db.get_app_settings().ok();
     let saved = state
         .db
         .update_app_settings(&settings)
         .map_err(|e| e.to_string())?;
+    MINIMIZE_TO_TRAY.store(saved.minimize_to_tray, Ordering::SeqCst);
+    HOTKEY_ENABLED.store(saved.global_hotkey_enabled, Ordering::SeqCst);
+
+    if prev.as_ref().is_none_or(|p| p.launch_on_startup != saved.launch_on_startup) {
+        match OptimizationExecutionEngine::sync_windows_startup(saved.launch_on_startup) {
+            Ok(msg) => {
+                let _ = state.db.record_audit(
+                    "Settings",
+                    "SyncWindowsStartup",
+                    "HKCU\\...\\Run\\AchlysMode",
+                    prev.map(|p| p.launch_on_startup.to_string()).as_deref(),
+                    Some(&saved.launch_on_startup.to_string()),
+                    &msg,
+                );
+            }
+            Err(err) => {
+                let _ = state.db.record_audit(
+                    "Settings",
+                    "SyncWindowsStartup",
+                    "HKCU\\...\\Run\\AchlysMode",
+                    None,
+                    None,
+                    &format!("Skipped startup sync: {err}"),
+                );
+            }
+        }
+    }
+
     let _ = sync_foreground_priority(&state);
     sync_overlay_from_state(&app, &state);
     Ok(saved)
+}
+
+#[tauri::command]
+fn scan_installed_games(state: State<'_, AppState>) -> Result<Vec<DiscoveredGameCandidate>, String> {
+    let existing = state.db.list_games().map_err(|e| e.to_string())?;
+    Ok(state.detector.scan_installed_games(&existing))
+}
+
+#[tauri::command]
+fn list_monitors(app: AppHandle) -> Vec<MonitorDescriptor> {
+    overlay::list_available_monitors(&app)
 }
 
 #[tauri::command]
@@ -982,6 +1037,197 @@ fn reset_configuration(app: AppHandle, state: State<'_, AppState>) -> Result<(),
     Ok(())
 }
 
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn toggle_gaming_mode_background(app: &AppHandle, source: &str) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let is_active = state
+        .runtime
+        .lock()
+        .map(|r| matches!(r.session.state, GamingModeState::Active | GamingModeState::Suspended))
+        .unwrap_or(false);
+
+    if is_active {
+        release_foreground_priority(&state);
+        let (ending_sid, maybe_log) = {
+            let Ok(mut runtime) = state.runtime.lock() else {
+                return;
+            };
+            runtime.saw_active_game_process = false;
+            let sid = runtime.session.session_id.clone();
+            let log = runtime.session.finish_session().ok().flatten();
+            (sid, log)
+        };
+        let reports = restore_session_snapshots(&state, ending_sid.as_deref());
+        if let Some(log) = maybe_log {
+            let _ = state.db.record_session_log(&log);
+        }
+        let _ = state.db.record_audit(
+            source,
+            "RestoreManual",
+            "System",
+            Some("Active"),
+            Some("Inactive"),
+            &format!("Restored session via {source} ({} snapshot(s) evaluated)", reports.len()),
+        );
+    } else {
+        let Ok(app_settings) = state.db.get_app_settings() else {
+            return;
+        };
+        let Ok(overlay_settings) = state.db.get_overlay_settings() else {
+            return;
+        };
+        let policy = state.safety.evaluate_gaming_activation(
+            SafetyTier::Standard,
+            &overlay_settings,
+            None,
+        );
+        if !policy.allowed {
+            return;
+        }
+        let profile_label = format!("Standard / {}", app_settings.default_performance_profile.as_str());
+        let sid = {
+            let Ok(mut runtime) = state.runtime.lock() else {
+                return;
+            };
+            let Ok(id) = runtime.session.begin_session(
+                None,
+                "System Profile".to_string(),
+                profile_label,
+                None,
+            ) else {
+                return;
+            };
+            runtime.saw_active_game_process = false;
+            id
+        };
+        let opt_note = apply_validated_optimizations(
+            &state,
+            &sid,
+            SafetyTier::Standard,
+            app_settings.default_performance_profile,
+            app_settings.focus_dnd_enabled,
+        );
+        let _ = state.db.record_audit(
+            source,
+            "ActivateManual",
+            "System Profile",
+            Some("Inactive"),
+            Some("Active"),
+            &format!("{} {}", policy.reason, opt_note),
+        );
+        let _ = sync_foreground_priority(&state);
+    }
+
+    sync_overlay_from_state(app, &state);
+    let _ = app.emit("achlys-state-changed", ());
+}
+
+fn toggle_focus_boost_background(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    if let Ok(mut settings) = state.db.get_app_settings() {
+        settings.prioritize_foreground_app = !settings.prioritize_foreground_app;
+        if state.db.update_app_settings(&settings).is_ok() {
+            let _ = sync_foreground_priority(&state);
+            sync_overlay_from_state(app, &state);
+            let _ = app.emit("achlys-state-changed", ());
+        }
+    }
+}
+
+fn toggle_overlay_background(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    if let Ok(mut overlay) = state.db.get_overlay_settings() {
+        overlay.global_enabled = !overlay.global_enabled;
+        if state.db.update_overlay_settings(&overlay).is_ok() {
+            sync_overlay_from_state(app, &state);
+            let _ = app.emit("achlys-state-changed", ());
+        }
+    }
+}
+
+fn shutdown_and_restore_all(app: &AppHandle) {
+    EXITING_APP.store(true, Ordering::SeqCst);
+    if let Some(state) = app.try_state::<AppState>() {
+        release_foreground_priority(&state);
+        let (sid, maybe_log) = {
+            if let Ok(mut runtime) = state.runtime.lock() {
+                if runtime.session.state != GamingModeState::Inactive {
+                    let s = runtime.session.session_id.clone();
+                    let l = runtime.session.finish_session().ok().flatten();
+                    (s, l)
+                } else {
+                    (None, None)
+                }
+            } else {
+                (None, None)
+            }
+        };
+        if let Some(active_sid) = sid {
+            let _ = restore_session_snapshots(&state, Some(&active_sid));
+        }
+        if let Some(log) = maybe_log {
+            let _ = state.db.record_session_log(&log);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn spawn_global_hotkey_listener(app: AppHandle) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_NOREPEAT, MOD_SHIFT,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
+
+    std::thread::spawn(move || {
+        // Alt+Shift+A ('A' = 0x41) toggles manual Achlys focus mode cleanly from any app.
+        let registered = unsafe {
+            RegisterHotKey(
+                None,
+                1,
+                MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
+                0x41,
+            )
+        }
+        .is_ok();
+        if !registered {
+            tracing::warn!("Could not bind Alt+Shift+A global hotkey (already claimed by another app).");
+            return;
+        }
+
+        let mut msg = MSG::default();
+        loop {
+            let ok = unsafe { GetMessageW(&mut msg, None, 0, 0) };
+            if ok.0 <= 0 {
+                break;
+            }
+            if msg.message == WM_HOTKEY && msg.wParam.0 == 1 && HOTKEY_ENABLED.load(Ordering::SeqCst)
+            {
+                toggle_gaming_mode_background(&app, "GlobalHotkey");
+            }
+        }
+
+        unsafe {
+            let _ = UnregisterHotKey(None, 1);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn spawn_global_hotkey_listener(_app: AppHandle) {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
@@ -991,6 +1237,11 @@ pub fn run() {
         .try_init();
 
     let db = DatabaseManager::open_default().expect("failed to initialize local SQLite database");
+    if let Ok(initial_settings) = db.get_app_settings() {
+        MINIMIZE_TO_TRAY.store(initial_settings.minimize_to_tray, Ordering::SeqCst);
+        HOTKEY_ENABLED.store(initial_settings.global_hotkey_enabled, Ordering::SeqCst);
+    }
+
     let app_state = AppState {
         db,
         monitor: PerformanceMonitoringEngine::new(),
@@ -1011,7 +1262,59 @@ pub fn run() {
             let state = app.state::<AppState>();
             sync_overlay_from_state(app.handle(), &state);
 
-            // Background 1 Hz foreground tracker keeps priority shifting active even when minimized.
+            if std::env::args().any(|a| a == "--minimized") {
+                if let Some(main_win) = app.get_webview_window("main") {
+                    let _ = main_win.hide();
+                }
+            }
+
+            // Build Windows System Tray menu for instant background access without keeping the main window open.
+            if let (Ok(open_item), Ok(mode_item), Ok(focus_item), Ok(overlay_item), Ok(quit_item)) = (
+                MenuItem::with_id(app, "open", "Open Achlys Cockpit", true, None::<&str>),
+                MenuItem::with_id(app, "toggle_mode", "Toggle Achlys Mode (Alt+Shift+A)", true, None::<&str>),
+                MenuItem::with_id(app, "toggle_focus", "Toggle Foreground Focus Boost", true, None::<&str>),
+                MenuItem::with_id(app, "toggle_overlay", "Toggle Transparent Overlay HUD", true, None::<&str>),
+                MenuItem::with_id(app, "quit", "Exit & Restore System State", true, None::<&str>),
+            ) {
+                if let Ok(menu) = Menu::with_items(
+                    app,
+                    &[&open_item, &mode_item, &focus_item, &overlay_item, &quit_item],
+                ) {
+                    let mut tray_builder = TrayIconBuilder::new()
+                        .menu(&menu)
+                        .tooltip("Achlys Mode (Alt+Shift+A)")
+                        .show_menu_on_left_click(false)
+                        .on_menu_event(|app_handle, event| match event.id.as_ref() {
+                            "open" => show_main_window(app_handle),
+                            "toggle_mode" => toggle_gaming_mode_background(app_handle, "SystemTray"),
+                            "toggle_focus" => toggle_focus_boost_background(app_handle),
+                            "toggle_overlay" => toggle_overlay_background(app_handle),
+                            "quit" => {
+                                shutdown_and_restore_all(app_handle);
+                                app_handle.exit(0);
+                            }
+                            _ => {}
+                        })
+                        .on_tray_icon_event(|tray, event| {
+                            if let TrayIconEvent::Click {
+                                button: MouseButton::Left,
+                                button_state: MouseButtonState::Up,
+                                ..
+                            } = event
+                            {
+                                show_main_window(tray.app_handle());
+                            }
+                        });
+                    if let Some(icon) = app.default_window_icon().cloned() {
+                        tray_builder = tray_builder.icon(icon);
+                    }
+                    let _ = tray_builder.build(app);
+                }
+            }
+
+            spawn_global_hotkey_listener(app.handle().clone());
+
+            // Background 1 Hz foreground tracker keeps priority shifting active even when minimized to tray.
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_millis(1000));
@@ -1030,6 +1333,18 @@ pub fn run() {
 
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    if MINIMIZE_TO_TRAY.load(Ordering::SeqCst)
+                        && !EXITING_APP.load(Ordering::SeqCst)
+                    {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![
@@ -1043,6 +1358,8 @@ pub fn run() {
             get_overlay_settings,
             update_overlay_settings,
             inspect_executable,
+            scan_installed_games,
+            list_monitors,
             list_games,
             add_game,
             update_game_profile,
@@ -1070,10 +1387,12 @@ pub fn run() {
         .expect("error while building Achlys Mode");
 
     app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
-            if let Some(state) = app_handle.try_state::<AppState>() {
-                release_foreground_priority(&state);
+        if let RunEvent::ExitRequested { api, .. } = event {
+            if MINIMIZE_TO_TRAY.load(Ordering::SeqCst) && !EXITING_APP.load(Ordering::SeqCst) {
+                api.prevent_exit();
             }
+        } else if let RunEvent::Exit = event {
+            shutdown_and_restore_all(app_handle);
         }
     });
 }

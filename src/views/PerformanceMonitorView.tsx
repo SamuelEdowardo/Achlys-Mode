@@ -111,7 +111,7 @@ export function PerformanceMonitorView({
   return (
     <>
       <div>
-        <span className="telemetry-kicker block">DIAGNOSTICS // RING BUFFER</span>
+        <span className="telemetry-kicker block">TELEMETRY // SYSTEM PROBE</span>
         <h1
           className="m-0 font-semibold"
           style={{ fontSize: 'clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem)' }}

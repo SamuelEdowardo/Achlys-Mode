@@ -1,14 +1,62 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
 
-use crate::models::{OverlaySettings, OverlayStatus, OverlayWindowPayload};
+use crate::models::{MonitorDescriptor, OverlaySettings, OverlayStatus, OverlayWindowPayload};
 
-const OVERLAY_WIDTH: f64 = 204.0;
-const OVERLAY_HEIGHT: f64 = 138.0;
+const OVERLAY_WIDTH_COMPACT: f64 = 204.0;
+const OVERLAY_HEIGHT_COMPACT: f64 = 138.0;
+const OVERLAY_WIDTH_STANDARD: f64 = 236.0;
+const OVERLAY_HEIGHT_STANDARD: f64 = 162.0;
 const OVERLAY_MARGIN: i32 = 14;
 
+fn hud_dimensions(settings: &OverlaySettings) -> (f64, f64) {
+    if settings.hud_scale == "standard" {
+        (OVERLAY_WIDTH_STANDARD, OVERLAY_HEIGHT_STANDARD)
+    } else {
+        (OVERLAY_WIDTH_COMPACT, OVERLAY_HEIGHT_COMPACT)
+    }
+}
+
+pub fn list_available_monitors(app: &AppHandle) -> Vec<MonitorDescriptor> {
+    let ref_win = app
+        .get_webview_window("main")
+        .or_else(|| app.get_webview_window("overlay"));
+    let Some(win) = ref_win else {
+        return Vec::new();
+    };
+    let primary_pos = win
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| (m.position().x, m.position().y));
+
+    win.available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let pos = m.position();
+            let size = m.size();
+            let is_primary = primary_pos.is_some_and(|(px, py)| px == pos.x && py == pos.y);
+            let clean_name = m
+                .name()
+                .map(|n| n.trim_start_matches("\\\\.\\").to_string())
+                .unwrap_or_else(|| format!("Display {}", i + 1));
+            MonitorDescriptor {
+                index: i + 1,
+                name: format!("{clean_name} ({}x{})", size.width, size.height),
+                width: size.width,
+                height: size.height,
+                is_primary,
+            }
+        })
+        .collect()
+}
 static CREATING_OVERLAY: AtomicBool = AtomicBool::new(false);
 static PENDING_OVERLAY: OnceLock<Mutex<Option<(OverlayStatus, OverlaySettings, OverlayWindowPayload)>>> =
     OnceLock::new();
@@ -62,7 +110,7 @@ pub fn sync_overlay_window(
         .skip_taskbar(true)
         .resizable(false)
         .shadow(false)
-        .inner_size(OVERLAY_WIDTH, OVERLAY_HEIGHT);
+        .inner_size(OVERLAY_WIDTH_COMPACT, OVERLAY_HEIGHT_COMPACT);
 
         let result = builder.build();
         CREATING_OVERLAY.store(false, Ordering::SeqCst);
@@ -94,8 +142,10 @@ fn apply_overlay_state(
     }
 
     let _ = window.set_ignore_cursor_events(true);
+    let (w, h) = hud_dimensions(settings);
+    let _ = window.set_size(LogicalSize::new(w, h));
     apply_win32_overlay_styles(window);
-    position_overlay_window(window, &settings.position);
+    position_overlay_window(window, &settings.position, settings.monitor_index, w, h);
     show_overlay_topmost_noactivate(window);
     let _ = window.emit("achlys-overlay-update", payload);
 }
@@ -156,13 +206,24 @@ fn show_overlay_topmost_noactivate(window: &WebviewWindow) {
     let _ = window.show();
 }
 
-fn position_overlay_window(window: &WebviewWindow, position: &str) {
-    let monitor = window
-        .current_monitor()
-        .ok()
-        .flatten()
+fn position_overlay_window(
+    window: &WebviewWindow,
+    position: &str,
+    monitor_index: usize,
+    width_logical: f64,
+    height_logical: f64,
+) {
+    let all_monitors = window.available_monitors().unwrap_or_default();
+    let chosen_by_index = if monitor_index > 0 {
+        all_monitors.get(monitor_index - 1).cloned()
+    } else {
+        None
+    };
+
+    let monitor = chosen_by_index
+        .or_else(|| window.current_monitor().ok().flatten())
         .or_else(|| window.primary_monitor().ok().flatten())
-        .or_else(|| window.available_monitors().ok().and_then(|m| m.into_iter().next()));
+        .or_else(|| all_monitors.into_iter().next());
 
     let Some(monitor) = monitor else {
         return;
@@ -171,8 +232,8 @@ fn position_overlay_window(window: &WebviewWindow, position: &str) {
     let origin = monitor.position();
     let screen = monitor.size();
     let scale = monitor.scale_factor();
-    let w_px = (OVERLAY_WIDTH * scale) as i32;
-    let h_px = (OVERLAY_HEIGHT * scale) as i32;
+    let w_px = (width_logical * scale) as i32;
+    let h_px = (height_logical * scale) as i32;
 
     let min_x = origin.x + OVERLAY_MARGIN;
     let min_y = origin.y + OVERLAY_MARGIN;

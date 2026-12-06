@@ -64,7 +64,7 @@ export function SettingsView({
   return (
     <>
       <div>
-        <span className="telemetry-kicker block">SYSTEM // DIAGNOSTICS</span>
+        <span className="telemetry-kicker block">SANCTUM // SYSTEM ARCHIVE</span>
         <h1
           className="m-0 font-semibold"
           style={{ fontSize: 'clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem)' }}
@@ -95,6 +95,39 @@ export function SettingsView({
               className="btn-secondary min-h-[44px] px-4"
             >
               {settings.launchOnStartup ? 'Enabled' : 'Disabled'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-sm">Minimize to System Tray on close</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.minimizeToTray}
+              onClick={() =>
+                onUpdateSettings({ ...settings, minimizeToTray: !settings.minimizeToTray })
+              }
+              className="btn-secondary min-h-[44px] px-4"
+            >
+              {settings.minimizeToTray ? 'Tray Enabled' : 'Close App'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-sm">Global toggle hotkey (Alt+Shift+A)</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.globalHotkeyEnabled}
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  globalHotkeyEnabled: !settings.globalHotkeyEnabled,
+                })
+              }
+              className="btn-secondary min-h-[44px] px-4"
+            >
+              {settings.globalHotkeyEnabled ? 'Hotkey: ON' : 'Hotkey: OFF'}
             </button>
           </div>
 

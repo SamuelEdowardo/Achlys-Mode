@@ -146,19 +146,53 @@ impl DatabaseManager {
         Ok(version.unwrap_or(0))
     }
 
+    fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, DbError> {
+        let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let names = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(names)
+    }
+
     fn apply_migrations(conn: &Connection) -> Result<(), DbError> {
         conn.execute_batch(SCHEMA_V1_SQL)?;
 
-        let has_foreground_col = {
-            let mut stmt = conn.prepare("PRAGMA table_info(app_settings)")?;
-            let names: Vec<String> = stmt
-                .query_map([], |row| row.get::<_, String>(1))?
-                .collect::<Result<Vec<_>, _>>()?;
-            names.iter().any(|n| n == "prioritize_foreground_app")
-        };
-        if !has_foreground_col {
+        let app_cols = Self::table_columns(conn, "app_settings")?;
+        if !app_cols.iter().any(|n| n == "prioritize_foreground_app") {
             conn.execute(
                 "ALTER TABLE app_settings ADD COLUMN prioritize_foreground_app INTEGER NOT NULL DEFAULT 1",
+                [],
+            )?;
+        }
+        if !app_cols.iter().any(|n| n == "minimize_to_tray") {
+            conn.execute(
+                "ALTER TABLE app_settings ADD COLUMN minimize_to_tray INTEGER NOT NULL DEFAULT 1",
+                [],
+            )?;
+        }
+        if !app_cols.iter().any(|n| n == "global_hotkey_enabled") {
+            conn.execute(
+                "ALTER TABLE app_settings ADD COLUMN global_hotkey_enabled INTEGER NOT NULL DEFAULT 1",
+                [],
+            )?;
+        }
+        if !app_cols.iter().any(|n| n == "focus_excluded_processes") {
+            conn.execute(
+                "ALTER TABLE app_settings ADD COLUMN focus_excluded_processes TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
+        }
+
+        let overlay_cols = Self::table_columns(conn, "overlay_settings")?;
+        if !overlay_cols.iter().any(|n| n == "monitor_index") {
+            conn.execute(
+                "ALTER TABLE overlay_settings ADD COLUMN monitor_index INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        if !overlay_cols.iter().any(|n| n == "hud_scale") {
+            conn.execute(
+                "ALTER TABLE overlay_settings ADD COLUMN hud_scale TEXT NOT NULL DEFAULT 'compact'",
                 [],
             )?;
         }
@@ -178,8 +212,9 @@ impl DatabaseManager {
             "INSERT OR IGNORE INTO app_settings (
                 id, theme, launch_on_startup, default_performance_profile,
                 default_activation_mode, refresh_interval_ms, log_level,
-                confirm_before_close_apps, focus_dnd_enabled, prioritize_foreground_app, updated_at
-            ) VALUES (1, 'dark', 0, 'Balanced', 'Manual', 1000, 'info', 1, 1, 1, ?1)",
+                confirm_before_close_apps, focus_dnd_enabled, prioritize_foreground_app,
+                minimize_to_tray, global_hotkey_enabled, focus_excluded_processes, updated_at
+            ) VALUES (1, 'dark', 0, 'Balanced', 'Manual', 1000, 'info', 1, 1, 1, 1, 1, '', ?1)",
             params![now],
         )?;
 
@@ -187,8 +222,9 @@ impl DatabaseManager {
         conn.execute(
             "INSERT OR IGNORE INTO overlay_settings (
                 id, global_enabled, position, opacity_pct,
-                show_cpu, show_ram, show_gpu, show_vram, show_temp, show_fps, updated_at
-            ) VALUES (1, 0, 'top-right', 90, 1, 1, 1, 0, 0, 0, ?1)",
+                show_cpu, show_ram, show_gpu, show_vram, show_temp, show_fps,
+                monitor_index, hud_scale, updated_at
+            ) VALUES (1, 0, 'top-right', 90, 1, 1, 1, 0, 0, 0, 0, 'compact', ?1)",
             params![now],
         )?;
 
@@ -421,12 +457,19 @@ impl DatabaseManager {
         conn.query_row(
             "SELECT theme, launch_on_startup, default_performance_profile,
                     default_activation_mode, refresh_interval_ms, log_level,
-                    confirm_before_close_apps, focus_dnd_enabled, prioritize_foreground_app
+                    confirm_before_close_apps, focus_dnd_enabled, prioritize_foreground_app,
+                    minimize_to_tray, global_hotkey_enabled, focus_excluded_processes
              FROM app_settings WHERE id = 1",
             [],
             |row| {
                 let profile_str: String = row.get(2)?;
                 let mode_str: String = row.get(3)?;
+                let excluded_raw: String = row.get(11)?;
+                let focus_excluded_processes = excluded_raw
+                    .split(',')
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect();
                 Ok(AppSettings {
                     theme: row.get(0)?,
                     launch_on_startup: row.get::<_, i64>(1)? != 0,
@@ -437,6 +480,9 @@ impl DatabaseManager {
                     confirm_before_close_apps: row.get::<_, i64>(6)? != 0,
                     focus_dnd_enabled: row.get::<_, i64>(7)? != 0,
                     prioritize_foreground_app: row.get::<_, i64>(8)? != 0,
+                    minimize_to_tray: row.get::<_, i64>(9)? != 0,
+                    global_hotkey_enabled: row.get::<_, i64>(10)? != 0,
+                    focus_excluded_processes,
                 })
             },
         )
@@ -453,6 +499,16 @@ impl DatabaseManager {
             ));
         }
 
+        let mut normalized_excluded: Vec<String> = settings
+            .focus_excluded_processes
+            .iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        normalized_excluded.sort();
+        normalized_excluded.dedup();
+        let excluded_csv = normalized_excluded.join(",");
+
         let before = self.get_app_settings().ok();
         let now = Utc::now().to_rfc3339();
         {
@@ -468,7 +524,10 @@ impl DatabaseManager {
                     confirm_before_close_apps = ?7,
                     focus_dnd_enabled = ?8,
                     prioritize_foreground_app = ?9,
-                    updated_at = ?10
+                    minimize_to_tray = ?10,
+                    global_hotkey_enabled = ?11,
+                    focus_excluded_processes = ?12,
+                    updated_at = ?13
                  WHERE id = 1",
                 params![
                     settings.theme,
@@ -480,6 +539,9 @@ impl DatabaseManager {
                     settings.confirm_before_close_apps as i64,
                     settings.focus_dnd_enabled as i64,
                     settings.prioritize_foreground_app as i64,
+                    settings.minimize_to_tray as i64,
+                    settings.global_hotkey_enabled as i64,
+                    excluded_csv,
                     now
                 ],
             )?;
@@ -501,10 +563,17 @@ impl DatabaseManager {
         let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
         conn.query_row(
             "SELECT global_enabled, position, opacity_pct,
-                    show_cpu, show_ram, show_gpu, show_vram, show_temp, show_fps
+                    show_cpu, show_ram, show_gpu, show_vram, show_temp, show_fps,
+                    monitor_index, hud_scale
              FROM overlay_settings WHERE id = 1",
             [],
             |row| {
+                let scale: String = row.get(10)?;
+                let hud_scale = if scale == "standard" {
+                    "standard".to_string()
+                } else {
+                    "compact".to_string()
+                };
                 Ok(OverlaySettings {
                     global_enabled: row.get::<_, i64>(0)? != 0,
                     position: row.get(1)?,
@@ -515,6 +584,8 @@ impl DatabaseManager {
                     show_vram: row.get::<_, i64>(6)? != 0,
                     show_temp: row.get::<_, i64>(7)? != 0,
                     show_fps: row.get::<_, i64>(8)? != 0,
+                    monitor_index: row.get::<_, i64>(9)?.max(0) as usize,
+                    hud_scale,
                 })
             },
         )
@@ -531,6 +602,12 @@ impl DatabaseManager {
             ));
         }
 
+        let normalized_scale = if settings.hud_scale == "standard" {
+            "standard"
+        } else {
+            "compact"
+        };
+
         let now = Utc::now().to_rfc3339();
         {
             let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
@@ -545,7 +622,9 @@ impl DatabaseManager {
                     show_vram = ?7,
                     show_temp = ?8,
                     show_fps = ?9,
-                    updated_at = ?10
+                    monitor_index = ?10,
+                    hud_scale = ?11,
+                    updated_at = ?12
                  WHERE id = 1",
                 params![
                     settings.global_enabled as i64,
@@ -557,6 +636,8 @@ impl DatabaseManager {
                     settings.show_vram as i64,
                     settings.show_temp as i64,
                     settings.show_fps as i64,
+                    settings.monitor_index as i64,
+                    normalized_scale,
                     now
                 ],
             )?;
@@ -1080,15 +1161,20 @@ mod tests {
         let db = DatabaseManager::open_at(path.clone()).expect("open db");
         let health = db.health_report().expect("health");
         assert!(health.integrity_ok);
-        assert_eq!(health.schema_version, 2);
+        assert_eq!(health.schema_version, 3);
 
         let settings = db.get_app_settings().expect("app settings");
         assert_eq!(settings.theme, "dark");
         assert!(settings.prioritize_foreground_app);
+        assert!(settings.minimize_to_tray);
+        assert!(settings.global_hotkey_enabled);
+        assert!(settings.focus_excluded_processes.is_empty());
 
         let overlay = db.get_overlay_settings().expect("overlay settings");
         assert!(!overlay.global_enabled);
         assert!(overlay.opacity_pct >= 85);
+        assert_eq!(overlay.monitor_index, 0);
+        assert_eq!(overlay.hud_scale, "compact");
 
         let protected = db.list_protected_apps().expect("protected");
         assert!(protected.iter().any(|p| p.display_name == "Discord"));

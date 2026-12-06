@@ -12,6 +12,7 @@ struct MonitorInner {
     system: System,
     components: Components,
     pdh_gpu: PdhGpuSampler,
+    nvml_probe: NvmlTempProbe,
     history: VecDeque<SystemMetricsSample>,
 }
 
@@ -31,12 +32,14 @@ impl PerformanceMonitoringEngine {
         // Defer temperature sensor refresh off the main startup thread so sysinfo WMI COM (MTA) does not conflict with Tauri OleInitialize (STA).
         let components = Components::new();
         let pdh_gpu = PdhGpuSampler::new();
+        let nvml_probe = NvmlTempProbe::new();
 
         Self {
             inner: Mutex::new(MonitorInner {
                 system,
                 components,
                 pdh_gpu,
+                nvml_probe,
                 history: VecDeque::with_capacity(MAX_RING_BUFFER_SAMPLES),
             }),
         }
@@ -60,7 +63,10 @@ impl PerformanceMonitoringEngine {
             0.0
         };
 
-        let (cpu_temp_c, gpu_temp_c) = extract_temperatures(&guard.components);
+        let (cpu_temp_c, mut gpu_temp_c) = extract_temperatures(&guard.components);
+        if gpu_temp_c.is_none() {
+            gpu_temp_c = guard.nvml_probe.sample_gpu_temp_c();
+        }
         let (vram_used_bytes, vram_total_bytes) = query_dxgi_vram();
         let gpu_usage_pct = guard.pdh_gpu.sample_3d_utilization();
 
@@ -357,6 +363,75 @@ impl PdhGpuSampler {
         Self
     }
     fn sample_3d_utilization(&mut self) -> Option<f32> {
+        None
+    }
+}
+
+#[cfg(windows)]
+struct NvmlTempProbe {
+    cli_path: Option<std::path::PathBuf>,
+    last_checked: Option<std::time::Instant>,
+    cached_temp: Option<f32>,
+}
+
+#[cfg(windows)]
+impl NvmlTempProbe {
+    fn new() -> Self {
+        let candidates = [
+            std::path::Path::new("C:\\Windows\\System32\\nvidia-smi.exe"),
+            std::path::Path::new("C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe"),
+        ];
+        let cli_path = candidates.iter().find(|p| p.is_file()).map(|p| p.to_path_buf());
+        Self {
+            cli_path,
+            last_checked: None,
+            cached_temp: None,
+        }
+    }
+
+    fn sample_gpu_temp_c(&mut self) -> Option<f32> {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let path = self.cli_path.as_ref()?;
+        let now = std::time::Instant::now();
+        if let Some(prev) = self.last_checked {
+            if now.duration_since(prev) < std::time::Duration::from_secs(3) {
+                return self.cached_temp;
+            }
+        }
+        self.last_checked = Some(now);
+
+        let output = std::process::Command::new(path)
+            .args(["--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+
+        if !output.status.success() {
+            self.cached_temp = None;
+            return None;
+        }
+
+        let parsed = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .next()
+            .and_then(|line| line.trim().parse::<f32>().ok())
+            .filter(|t| t.is_finite() && *t > 0.0 && *t <= 135.0);
+        self.cached_temp = parsed;
+        parsed
+    }
+}
+
+#[cfg(not(windows))]
+struct NvmlTempProbe;
+
+#[cfg(not(windows))]
+impl NvmlTempProbe {
+    fn new() -> Self {
+        Self
+    }
+    fn sample_gpu_temp_c(&mut self) -> Option<f32> {
         None
     }
 }

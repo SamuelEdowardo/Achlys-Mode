@@ -9,7 +9,7 @@ function formatGiB(bytes: number | null): string {
 }
 
 const HUD_TEXT_SHADOW =
-  '0 1px 2px #05080D, 0 -1px 2px #05080D, 1px 0 2px #05080D, -1px 0 2px #05080D, 0 0 6px rgba(5, 8, 13, 0.92)';
+  '0 1px 2px #050304, 0 -1px 2px #050304, 1px 0 2px #050304, -1px 0 2px #050304, 0 0 6px rgba(5, 3, 4, 0.94)';
 
 export function ExternalOverlayWindow() {
   const [payload, setPayload] = useState<OverlayWindowPayload | null>(null);
@@ -69,6 +69,7 @@ export function ExternalOverlayWindow() {
     : 0.9;
   const alignRight = payload?.settings.position.endsWith('right') ?? true;
   const alignBottom = payload?.settings.position.startsWith('bottom') ?? false;
+  const isStandardScale = payload?.settings.hudScale === 'standard';
   const m = payload?.metrics;
 
   return (
@@ -79,7 +80,7 @@ export function ExternalOverlayWindow() {
       } ${alignRight ? 'items-end text-right' : 'items-start text-left'} select-none pointer-events-none`}
       style={{
         backgroundColor: 'transparent',
-        color: '#F8FAFC',
+        color: '#F5EEF2',
         opacity: clampedOpacity,
         textShadow: HUD_TEXT_SHADOW,
       }}
@@ -89,12 +90,12 @@ export function ExternalOverlayWindow() {
           alignRight ? 'flex-row-reverse' : 'flex-row'
         }`}
       >
-        <span className="text-[10px] font-semibold tracking-wider" style={{ color: '#38BDF8' }}>
+        <span className="text-[10px] font-semibold tracking-wider" style={{ color: '#FB7185' }}>
           ACHLYS OVERLAY
         </span>
         {(payload?.activeGameName || payload?.foregroundAppName) && payload.status === 'Enabled' && (
           <span
-            className="text-[10px] font-mono-data truncate max-w-[110px]"
+            className="text-[10px] font-mono-data truncate max-w-[115px]"
             style={{ color: '#6EE7B7' }}
           >
             {payload.activeGameName ?? payload.foregroundAppName}
@@ -103,16 +104,18 @@ export function ExternalOverlayWindow() {
       </div>
 
       {!payload ? (
-        <p className="m-0 text-[11px] font-mono-data" style={{ color: '#CBD5E1' }}>
+        <p className="m-0 text-[11px] font-mono-data" style={{ color: '#C9B7C0' }}>
           {ipcError ? `Telemetry error: ${ipcError}` : 'Connecting HUD...'}
         </p>
       ) : payload.status !== 'Enabled' ? (
-        <p className="m-0 text-[11px] font-mono-data" style={{ color: '#CBD5E1' }}>
+        <p className="m-0 text-[11px] font-mono-data" style={{ color: '#C9B7C0' }}>
           Overlay hidden ({payload.status}).
         </p>
       ) : (
         <div
-          className={`font-mono-data text-[12px] leading-tight font-semibold flex flex-col gap-0.5 ${
+          className={`font-mono-data ${
+            isStandardScale ? 'text-[13px]' : 'text-[12px]'
+          } leading-tight font-semibold flex flex-col gap-0.5 ${
             alignRight ? 'items-end' : 'items-start'
           }`}
         >

@@ -224,6 +224,45 @@ describe('Achlys Mode Phase 2 UI', () => {
     await waitFor(() => {
       expect(screen.getByText(/Configuration reset to defaults/i)).toBeTruthy();
     });
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Tray Enabled' }));
+    await waitFor(() => {
+      expect(screen.getByRole('switch', { name: 'Close App' })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Hotkey: ON' }));
+    await waitFor(() => {
+      expect(screen.getByRole('switch', { name: 'Hotkey: OFF' })).toBeTruthy();
+    });
+  });
+
+  it('supports installed game scanner and foreground focus exclusions', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Cockpit', level: 1 })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Game Library' })[0]);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Scan Installed Games' })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Scan Installed Games' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Local Library Discovery/i })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Gaming Mode' })[0]);
+    await waitFor(() => {
+      expect(screen.getByLabelText('Process name to exclude from foreground boost')).toBeTruthy();
+    });
+    fireEvent.change(screen.getByLabelText('Process name to exclude from foreground boost'), {
+      target: { value: 'chrome.exe' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Exclusion' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /chrome\.exe/i })).toBeTruthy();
+    });
   });
 
   it('renders ExternalOverlayWindow safely when overlay is disabled by default', async () => {

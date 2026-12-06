@@ -5,31 +5,31 @@
     --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
     --font-mono: "Cascadia Mono", "Consolas", monospace;
 
-    /* Obsidian Telemetry (Dark Mode Default) */
-    --bg-canvas: #0B0E14;
-    --bg-surface: #121720;
-    --bg-surface-hover: #19202C;
-    --bg-nav-active: #1D2736;
-    --border-subtle: #263040;
-    --border-control: #5E6D82;
+    /* Abyssal Demon Telemetry (Dark Mode Default) */
+    --bg-canvas: #090608;
+    --bg-surface: #130D11;
+    --bg-surface-hover: #1D1319;
+    --bg-nav-active: #281720;
+    --border-subtle: #2F1F28;
+    --border-control: #856574;
 
-    --text-primary: #EDF2F7;
-    --text-secondary: #A3B1C6;
-    --text-muted: #8A9BB2;
+    --text-primary: #F5EEF2;
+    --text-secondary: #C9B7C0;
+    --text-muted: #A8909C;
 
-    --accent-primary: #22D3EE;
-    --accent-primary-hover: #38BDF8;
-    --accent-on-primary: #091118;
-    --accent-text: #38BDF8;
+    --accent-primary: #C41838;
+    --accent-primary-hover: #DC1D42;
+    --accent-on-primary: #FFFFFF;
+    --accent-text: #FF758F;
 
     --status-safe-fg: #34D399;
     --status-safe-badge-fg: #6EE7B7;
     --status-safe-badge-bg: #0F2922;
     --status-warn-badge-fg: #FDE68A;
     --status-warn-badge-bg: #29200E;
-    --status-danger-fg: #F87171;
+    --status-danger-fg: #FDA4AF;
     --status-danger-badge-fg: #FCA5A5;
-    --status-danger-badge-bg: #2C1519;
+    --status-danger-badge-bg: #2D1419;
 
     --radius-sm: 2px;
     --radius-md: 4px;
@@ -40,22 +40,22 @@
   }
 
   :root[data-theme="light"] {
-    /* Titanium Telemetry (Light Mode Parity) */
-    --bg-canvas: #F1F5F9;
+    /* Pale Bone Sanctum (Light Mode Parity) */
+    --bg-canvas: #F8F4F6;
     --bg-surface: #FFFFFF;
-    --bg-surface-hover: #E2E8F0;
-    --bg-nav-active: #DCE6F2;
-    --border-subtle: #CBD5E1;
-    --border-control: #64748B;
+    --bg-surface-hover: #EFE8EC;
+    --bg-nav-active: #E6D9E0;
+    --border-subtle: #D8CBD2;
+    --border-control: #7D6672;
 
-    --text-primary: #0F172A;
-    --text-secondary: #475569;
-    --text-muted: #526073;
+    --text-primary: #160F13;
+    --text-secondary: #53424B;
+    --text-muted: #64505B;
 
-    --accent-primary: #0369A1;
-    --accent-primary-hover: #075985;
+    --accent-primary: #B01230;
+    --accent-primary-hover: #960D27;
     --accent-on-primary: #FFFFFF;
-    --accent-text: #0369A1;
+    --accent-text: #9B0F2A;
 
     --status-safe-fg: #047857;
     --status-safe-badge-fg: #065F46;
@@ -348,7 +348,7 @@ dialog.achlys-dialog:modal {
 }
 
 dialog.achlys-dialog::backdrop {
-  background-color: rgba(8, 11, 16, 0.76);
+  background-color: rgba(9, 6, 8, 0.78);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -369,7 +369,7 @@ dialog.achlys-drawer:modal {
 }
 
 dialog.achlys-drawer::backdrop {
-  background-color: rgba(8, 11, 16, 0.72);
+  background-color: rgba(9, 6, 8, 0.74);
   overflow: hidden;
   overscroll-behavior: contain;
 }

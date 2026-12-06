@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { Shell } from './components/Shell';
 import { achlysApi, isTauriRuntime } from './lib/tauriBridge';
 import type {
@@ -8,6 +9,7 @@ import type {
   CockpitStatusPayload,
   DatabaseHealthReport,
   GameEntry,
+  MonitorDescriptor,
   NavPageId,
   NewGameInput,
   OverlaySettings,
@@ -43,6 +45,9 @@ const FALLBACK_SETTINGS: AppSettings = {
   confirmBeforeCloseApps: true,
   focusDndEnabled: true,
   prioritizeForegroundApp: true,
+  minimizeToTray: true,
+  globalHotkeyEnabled: true,
+  focusExcludedProcesses: [],
 };
 
 const FALLBACK_OVERLAY: OverlaySettings = {
@@ -55,6 +60,8 @@ const FALLBACK_OVERLAY: OverlaySettings = {
   showVram: false,
   showTemp: false,
   showFps: false,
+  monitorIndex: 0,
+  hudScale: 'compact',
 };
 
 function applyThemeToDocument(theme: 'dark' | 'light') {
@@ -86,6 +93,7 @@ export function App() {
   const [dbHealth, setDbHealth] = useState<DatabaseHealthReport | null>(null);
   const [metricsHistory, setMetricsHistory] = useState<SystemMetricsSample[]>([]);
   const [backgroundProcesses, setBackgroundProcesses] = useState<BackgroundProcessItem[]>([]);
+  const [monitors, setMonitors] = useState<MonitorDescriptor[]>([]);
   const [scanningProcesses, setScanningProcesses] = useState(false);
 
   const desktopRuntime = isTauriRuntime();
@@ -106,6 +114,7 @@ export function App() {
         healthRes,
         historyRes,
         bgRes,
+        monitorsRes,
       ] = await Promise.all([
         achlysApi.getCockpitStatus(),
         achlysApi.listGames(),
@@ -118,6 +127,7 @@ export function App() {
         achlysApi.getDatabaseHealth(),
         achlysApi.getMetricsHistory(60),
         achlysApi.scanBackgroundProcesses(),
+        achlysApi.listMonitors(),
       ]);
 
       setCockpit(cockpitRes);
@@ -132,6 +142,7 @@ export function App() {
       setDbHealth(healthRes);
       setMetricsHistory(historyRes);
       setBackgroundProcesses(bgRes);
+      setMonitors(monitorsRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -149,6 +160,26 @@ export function App() {
 
   useEffect(() => {
     if (!desktopRuntime) return;
+    let mounted = true;
+    let unlisten: (() => void) | undefined;
+    void listen('achlys-state-changed', () => {
+      if (!mounted) return;
+      void Promise.all([
+        achlysApi.getCockpitStatus(),
+        achlysApi.getAppSettings(),
+        achlysApi.getOverlaySettings(),
+        achlysApi.listAuditLogs(50),
+      ]).then(([cRes, sRes, oRes, aRes]) => {
+        if (!mounted) return;
+        setCockpit(cRes);
+        setAppSettings(sRes);
+        setOverlaySettings(oRes);
+        setAuditLogs(aRes);
+      });
+    }).then((fn) => {
+      unlisten = fn;
+    });
+
     const interval = Math.max(500, appSettings.refreshIntervalMs);
     const id = window.setInterval(async () => {
       try {
@@ -164,7 +195,11 @@ export function App() {
         // Sensor/process polling errors stay non-fatal and surface via UI fallback text.
       }
     }, interval);
-    return () => window.clearInterval(id);
+    return () => {
+      mounted = false;
+      window.clearInterval(id);
+      if (unlisten) unlisten();
+    };
   }, [desktopRuntime, appSettings.refreshIntervalMs]);
 
   async function refreshAuxiliaryLogs() {
@@ -411,6 +446,7 @@ export function App() {
         <OverlaySettingsView
           settings={overlaySettings}
           games={games}
+          monitors={monitors}
           activeSafetyTier={cockpit?.activeSafetyTier ?? 'Standard'}
           liveStatus={cockpit?.overlayStatus ?? 'Disabled'}
           onUpdate={handleUpdateOverlay}

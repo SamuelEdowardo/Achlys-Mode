@@ -72,6 +72,24 @@ export interface DetectedGameInfo {
   identitySignals: string[];
 }
 
+export interface DiscoveredGameCandidate {
+  displayName: string;
+  exePath: string;
+  source: string;
+  suggestedSafetyTier: SafetyTier;
+  suggestedPerformanceProfile: PerformanceProfile;
+  signals: string[];
+  alreadyRegistered: boolean;
+}
+
+export interface MonitorDescriptor {
+  index: number;
+  name: string;
+  width: number;
+  height: number;
+  isPrimary: boolean;
+}
+
 export interface ExecutableInspection {
   suggestedName: string;
   suggestedSafetyTier: SafetyTier;
@@ -90,6 +108,9 @@ export interface AppSettings {
   confirmBeforeCloseApps: boolean;
   focusDndEnabled: boolean;
   prioritizeForegroundApp: boolean;
+  minimizeToTray: boolean;
+  globalHotkeyEnabled: boolean;
+  focusExcludedProcesses: string[];
 }
 
 export interface OverlaySettings {
@@ -102,6 +123,8 @@ export interface OverlaySettings {
   showVram: boolean;
   showTemp: boolean;
   showFps: boolean;
+  monitorIndex: number;
+  hudScale: 'compact' | 'standard' | string;
 }
 
 export interface ProtectedApp {
@@ -237,6 +260,8 @@ export interface CockpitStatusPayload {
   backgroundCandidatesCount: number;
   focusDndEnabled: boolean;
   prioritizeForegroundApp: boolean;
+  trayEnabled: boolean;
+  globalHotkeyLabel: string;
   activationMode: ActivationMode;
   sessionId: string | null;
   sessionStartedAt: string | null;

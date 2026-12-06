@@ -109,7 +109,7 @@ export function Shell({
           <AchlysMonogram className="shrink-0" />
           <div className="min-w-0 flex flex-col">
             <span className="text-sm font-semibold tracking-wide truncate">ACHLYS MODE</span>
-            <span className="telemetry-kicker truncate">LOCAL TELEMETRY HUD</span>
+            <span className="telemetry-kicker truncate">ABYSS // VOID HUD</span>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -227,7 +227,7 @@ export function Shell({
               <AchlysMonogram className="shrink-0" />
               <div className="min-w-0 flex flex-col">
                 <span className="text-sm font-semibold tracking-wide truncate">ACHLYS MODE</span>
-                <span className="telemetry-kicker truncate">SYS.NODE // LOCAL</span>
+                <span className="telemetry-kicker truncate">SYS.NODE // ABYSS</span>
               </div>
             </div>
           )}
