@@ -117,7 +117,7 @@ impl BackgroundAppManager {
             ProcessRefreshKind::nothing()
                 .with_cpu()
                 .with_memory()
-                .with_exe(UpdateKind::Once),
+                .with_exe(UpdateKind::OnlyIfNotSet),
         );
 
         let mut items: Vec<BackgroundProcessItem> = sys
