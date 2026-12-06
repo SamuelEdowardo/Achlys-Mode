@@ -103,7 +103,7 @@ describe('Achlys Mode Phase 2 UI', () => {
     });
   });
 
-  it('validates and manages Protected Apps and Focus DND in Gaming Mode', async () => {
+  it('validates and manages Protected Apps, Focus DND, and Background Inspector in Gaming Mode', async () => {
     render(<App />);
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Cockpit', level: 1 })).toBeTruthy();
@@ -113,6 +113,21 @@ describe('Achlys Mode Phase 2 UI', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Gaming Mode', level: 1 })).toBeTruthy();
       expect(screen.getByText('Discord')).toBeTruthy();
+    });
+
+    // Verify Focus DND toggle and Background App Inspector controls work cleanly
+    const focusSwitch = screen.getByRole('switch', { name: /Focus DND/i });
+    fireEvent.click(focusSwitch);
+    await waitFor(() => {
+      expect(screen.getByRole('switch', { name: 'Focus DND: OFF' })).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText('Filter process category'), {
+      target: { value: 'LowPriority' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Scan Running Processes' }));
+    await waitFor(() => {
+      expect(screen.getByText(/No background optimization candidates found/i)).toBeTruthy();
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Add App' }));

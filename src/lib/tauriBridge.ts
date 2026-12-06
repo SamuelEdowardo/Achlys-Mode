@@ -3,15 +3,18 @@ import { open as openNativeDialog } from '@tauri-apps/plugin-dialog';
 import type {
   AppSettings,
   AuditLogEntry,
+  BackgroundProcessItem,
   CockpitStatusPayload,
   DatabaseHealthReport,
   ExecutableInspection,
   GameEntry,
   GamingModeState,
+  GracefulCloseOutcome,
   NewGameInput,
   OverlaySettings,
   OverlayStatus,
   ProtectedApp,
+  RecoveryReportItem,
   SafetyPolicySummary,
   SafetyTier,
   SessionLogEntry,
@@ -230,6 +233,7 @@ function buildPreviewCockpit(store: PreviewStore): CockpitStatusPayload {
     pendingRecoverySnapshots: [],
     latestMetrics: unavailableMetricsSample(),
     protectedAppsCount: store.protectedApps.length,
+    backgroundCandidatesCount: 0,
     focusDndEnabled: store.appSettings.focusDndEnabled,
     activationMode: store.appSettings.defaultActivationMode,
     sessionId: store.sessionId,
@@ -706,5 +710,32 @@ export const achlysApi = {
       return this.setGamingModeManual(true, gameId);
     }
     return this.getCockpitStatus();
+  },
+
+  async scanBackgroundProcesses(): Promise<BackgroundProcessItem[]> {
+    if (isTauriRuntime()) {
+      return invoke<BackgroundProcessItem[]>('scan_background_processes');
+    }
+    return [];
+  },
+
+  async requestGracefulCloseApp(pid: number): Promise<GracefulCloseOutcome> {
+    if (isTauriRuntime()) {
+      return invoke<GracefulCloseOutcome>('request_graceful_close_app', { pid });
+    }
+    throw new Error('Graceful close optimization requires the Windows Tauri desktop runtime.');
+  },
+
+  async restorePendingSnapshots(): Promise<RecoveryReportItem[]> {
+    if (isTauriRuntime()) {
+      return invoke<RecoveryReportItem[]>('restore_pending_snapshots');
+    }
+    return [];
+  },
+
+  async dismissPendingSnapshots(): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>('dismiss_pending_snapshots');
+    }
   },
 };

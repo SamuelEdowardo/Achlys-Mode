@@ -7,6 +7,7 @@ import type {
   GamingModeState,
   NavPageId,
   OverlayStatus,
+  RecoveryReportItem,
 } from '../types/achlys';
 
 interface CockpitViewProps {
@@ -19,6 +20,8 @@ interface CockpitViewProps {
   onSuspend: () => Promise<void>;
   onResume: () => Promise<void>;
   onRespondHybrid: (gameId: string, approve: boolean) => Promise<void>;
+  onRestorePendingSnapshots: () => Promise<RecoveryReportItem[]>;
+  onDismissPendingSnapshots: () => Promise<void>;
   onNavigate: (page: NavPageId) => void;
 }
 
@@ -77,11 +80,14 @@ export function CockpitView({
   onSuspend,
   onResume,
   onRespondHybrid,
+  onRestorePendingSnapshots,
+  onDismissPendingSnapshots,
   onNavigate,
 }: CockpitViewProps) {
   const [selectedGameId, setSelectedGameId] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [recoveryReports, setRecoveryReports] = useState<RecoveryReportItem[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -182,13 +188,42 @@ export function CockpitView({
               {status.pendingRecoverySnapshots.length} pending Windows snapshot(s) found in local SQLite.
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('gaming-mode')}
-            className="btn-secondary text-xs"
-          >
-            Inspect Snapshots
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() =>
+                runAction(async () => {
+                  const res = await onRestorePendingSnapshots();
+                  setRecoveryReports(res);
+                })
+              }
+              className="btn-primary text-xs"
+            >
+              Inspect &amp; Restore
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => runAction(onDismissPendingSnapshots)}
+              className="btn-secondary text-xs"
+            >
+              Dismiss &amp; Keep Current
+            </button>
+          </div>
+        </div>
+      )}
+
+      {recoveryReports.length > 0 && (
+        <div role="status" className="surface-panel p-4 flex flex-col gap-2">
+          <strong className="text-sm">Conditional Recovery Results</strong>
+          <ul className="list-none m-0 p-0 flex flex-col gap-1 text-xs">
+            {recoveryReports.map((rep) => (
+              <li key={rep.snapshotId} style={{ color: 'var(--text-secondary)' }}>
+                <span className="font-mono-data">{rep.targetSetting}</span>: {rep.outcome} ({rep.detail})
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -455,14 +490,14 @@ export function CockpitView({
           </div>
           <div className="py-2.5 flex items-center justify-between gap-3">
             <span className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-              Background App Inspection
+              Background App Candidates ({status?.backgroundCandidatesCount ?? 0} recommended)
             </span>
             <button
               type="button"
               onClick={() => onNavigate('gaming-mode')}
               className="btn-secondary text-xs"
             >
-              Review Background Policy
+              Review Background Apps
             </button>
           </div>
         </div>

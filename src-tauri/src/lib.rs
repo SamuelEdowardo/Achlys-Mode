@@ -1,7 +1,9 @@
+mod background;
 mod db;
 mod detection;
 mod models;
 mod monitor;
+mod optimizer;
 mod recovery;
 mod safety;
 mod session;
@@ -13,15 +15,18 @@ use std::sync::Mutex;
 use tauri::State;
 use tracing_subscriber::EnvFilter;
 
+use crate::background::BackgroundAppManager;
 use crate::db::DatabaseManager;
 use crate::detection::GameDetectionEngine;
 use crate::models::{
-    ActivationMode, AppSettings, AuditLogEntry, CockpitStatusPayload, DatabaseHealthReport,
-    DetectedGameInfo, ExecutableInspection, GameEntry, GamingModeState, NewGameInput,
-    OverlaySettings, ProtectedApp, SafetyPolicySummary, SafetyTier, SessionLogEntry,
-    SystemMetricsSample, UpdateGameProfileInput,
+    ActivationMode, AppSettings, AuditLogEntry, BackgroundProcessItem, CockpitStatusPayload,
+    DatabaseHealthReport, DetectedGameInfo, ExecutableInspection, GameEntry, GamingModeState,
+    GracefulCloseOutcome, NewGameInput, OverlaySettings, PerformanceProfile, ProtectedApp,
+    RecoveryReportItem, SafetyPolicySummary, SafetyTier, SessionLogEntry, SystemMetricsSample,
+    UpdateGameProfileInput,
 };
 use crate::monitor::PerformanceMonitoringEngine;
+use crate::optimizer::OptimizationExecutionEngine;
 use crate::safety::AdaptiveSafetyEngine;
 use crate::session::GameSessionManager;
 
@@ -36,7 +41,62 @@ struct AppState {
     monitor: PerformanceMonitoringEngine,
     safety: AdaptiveSafetyEngine,
     detector: GameDetectionEngine,
+    background: BackgroundAppManager,
     runtime: Mutex<RuntimeCoordinator>,
+}
+
+fn apply_validated_optimizations(
+    state: &AppState,
+    session_id: &str,
+    tier: SafetyTier,
+    perf_profile: PerformanceProfile,
+    focus_enabled: bool,
+) -> String {
+    if tier != SafetyTier::Standard {
+        return format!(
+            "{} policy active: read-only monitoring; OS power/Focus settings unchanged.",
+            tier.as_str()
+        );
+    }
+
+    let result = OptimizationExecutionEngine::apply_session_optimizations(
+        session_id,
+        focus_enabled,
+        perf_profile,
+    );
+    for snap in &result.snapshots {
+        let _ = state.db.save_system_snapshot(snap);
+    }
+    if result.notes.is_empty() {
+        "Standard policy active; no OS changes needed.".to_string()
+    } else {
+        result.notes.join(" ")
+    }
+}
+
+fn restore_session_snapshots(state: &AppState, session_id: Option<&str>) -> Vec<RecoveryReportItem> {
+    let snapshots = match session_id {
+        Some(sid) => state.db.list_snapshots_for_session(sid).unwrap_or_default(),
+        None => state.db.list_pending_snapshots().unwrap_or_default(),
+    };
+    if snapshots.is_empty() {
+        return Vec::new();
+    }
+    let reports = OptimizationExecutionEngine::restore_snapshots(&snapshots);
+    for item in &reports {
+        let _ = state
+            .db
+            .update_snapshot_status(&item.snapshot_id, &item.outcome);
+        let _ = state.db.record_audit(
+            "RecoveryManager",
+            "ConditionalRollback",
+            &item.target_setting,
+            Some("Active"),
+            Some(&item.outcome),
+            &item.detail,
+        );
+    }
+    reports
 }
 
 fn build_cockpit_payload(state: &AppState) -> Result<CockpitStatusPayload, String> {
@@ -86,11 +146,16 @@ fn build_cockpit_payload(state: &AppState) -> Result<CockpitStatusPayload, Strin
         .db
         .list_pending_snapshots()
         .map_err(|e| e.to_string())?;
-    let protected_apps_count = state
+    let protected_apps = state
         .db
         .list_protected_apps()
-        .map_err(|e| e.to_string())?
-        .len();
+        .map_err(|e| e.to_string())?;
+    let background_candidates_count = state
+        .background
+        .scan_processes(&protected_apps, runtime.session.tracked_pid)
+        .into_iter()
+        .filter(|p| p.recommendation_reason.is_some())
+        .count();
     let latest_metrics = state.monitor.sample_now();
 
     Ok(CockpitStatusPayload {
@@ -102,7 +167,8 @@ fn build_cockpit_payload(state: &AppState) -> Result<CockpitStatusPayload, Strin
         overlay_status,
         pending_recovery_snapshots,
         latest_metrics,
-        protected_apps_count,
+        protected_apps_count: protected_apps.len(),
+        background_candidates_count,
         focus_dnd_enabled: app_settings.focus_dnd_enabled,
         activation_mode: app_settings.default_activation_mode,
         session_id: runtime.session.session_id.clone(),
@@ -138,8 +204,8 @@ fn poll_runtime_tick(state: State<'_, AppState>) -> Result<CockpitStatusPayload,
     let running = state.detector.scan_running_games(&games, tracked_pid);
     let primary_detected = running.into_iter().next();
 
-    let mut auto_started_audit: Option<(String, String)> = None;
-    let mut completed_session_log: Option<SessionLogEntry> = None;
+    let mut auto_started: Option<(String, String, SafetyTier, PerformanceProfile, bool)> = None;
+    let mut completed_session: Option<(String, SessionLogEntry)> = None;
 
     {
         let mut runtime = state
@@ -165,19 +231,20 @@ fn poll_runtime_tick(state: State<'_, AppState>) -> Result<CockpitStatusPayload,
                                 game.safety_tier.as_str(),
                                 game.performance_profile.as_str()
                             );
-                            if runtime
-                                .session
-                                .begin_session(
-                                    Some(game.id.clone()),
-                                    game.display_name.clone(),
-                                    profile_label,
-                                    Some(detected.pid),
-                                )
-                                .is_ok()
-                            {
+                            if let Ok(sid) = runtime.session.begin_session(
+                                Some(game.id.clone()),
+                                game.display_name.clone(),
+                                profile_label,
+                                Some(detected.pid),
+                            ) {
                                 runtime.saw_active_game_process = true;
-                                auto_started_audit =
-                                    Some((game.display_name.clone(), policy.reason));
+                                auto_started = Some((
+                                    sid,
+                                    game.display_name.clone(),
+                                    game.safety_tier,
+                                    game.performance_profile,
+                                    app_settings.focus_dnd_enabled && game.focus_enabled,
+                                ));
                             }
                         }
                     }
@@ -199,8 +266,9 @@ fn poll_runtime_tick(state: State<'_, AppState>) -> Result<CockpitStatusPayload,
                         runtime.session.tracked_pid = Some(d.pid);
                     }
                 } else if runtime.saw_active_game_process {
-                    if let Ok(maybe_log) = runtime.session.finish_session() {
-                        completed_session_log = maybe_log;
+                    let finishing_sid = runtime.session.session_id.clone();
+                    if let Ok(Some(log)) = runtime.session.finish_session() {
+                        completed_session = Some((finishing_sid.unwrap_or_default(), log));
                     }
                     runtime.saw_active_game_process = false;
                 }
@@ -208,18 +276,20 @@ fn poll_runtime_tick(state: State<'_, AppState>) -> Result<CockpitStatusPayload,
         }
     }
 
-    if let Some((name, reason)) = auto_started_audit {
+    if let Some((sid, name, tier, perf, focus_on)) = auto_started {
+        let opt_note = apply_validated_optimizations(&state, &sid, tier, perf, focus_on);
         let _ = state.db.record_audit(
             "GameDetectionEngine",
             "AutoActivate",
             &name,
             Some("Inactive"),
             Some("Active"),
-            &reason,
+            &opt_note,
         );
     }
 
-    if let Some(log) = completed_session_log {
+    if let Some((sid, log)) = completed_session {
+        let _ = restore_session_snapshots(&state, Some(&sid));
         let _ = state.db.record_session_log(&log);
         let _ = state.db.record_audit(
             "GameSessionManager",
@@ -320,6 +390,7 @@ fn launch_game_and_activate(
 
     let exe_path = GameDetectionEngine::is_valid_game_executable(&game.exe_path)?;
     let overlay_settings = state.db.get_overlay_settings().map_err(|e| e.to_string())?;
+    let app_settings = state.db.get_app_settings().map_err(|e| e.to_string())?;
     let policy = state.safety.evaluate_gaming_activation(
         game.safety_tier,
         &overlay_settings,
@@ -363,22 +434,47 @@ fn launch_game_and_activate(
         game.safety_tier.as_str(),
         game.performance_profile.as_str()
     );
-    {
+    let session_id = {
         let mut runtime = state
             .runtime
             .lock()
             .map_err(|_| "Runtime lock poisoned".to_string())?;
         if runtime.session.state != GamingModeState::Inactive {
+            let prev_sid = runtime.session.session_id.clone();
             let _ = runtime.session.finish_session();
+            drop(runtime);
+            let _ = restore_session_snapshots(&state, prev_sid.as_deref());
+            let mut runtime = state
+                .runtime
+                .lock()
+                .map_err(|_| "Runtime lock poisoned".to_string())?;
+            let sid = runtime.session.begin_session(
+                Some(game.id.clone()),
+                game.display_name.clone(),
+                profile_label,
+                Some(pid),
+            )?;
+            runtime.saw_active_game_process = true;
+            sid
+        } else {
+            let sid = runtime.session.begin_session(
+                Some(game.id.clone()),
+                game.display_name.clone(),
+                profile_label,
+                Some(pid),
+            )?;
+            runtime.saw_active_game_process = true;
+            sid
         }
-        runtime.session.begin_session(
-            Some(game.id.clone()),
-            game.display_name.clone(),
-            profile_label,
-            Some(pid),
-        )?;
-        runtime.saw_active_game_process = true;
-    }
+    };
+
+    let opt_note = apply_validated_optimizations(
+        &state,
+        &session_id,
+        game.safety_tier,
+        game.performance_profile,
+        app_settings.focus_dnd_enabled && game.focus_enabled,
+    );
 
     state
         .db
@@ -388,7 +484,7 @@ fn launch_game_and_activate(
             &game.exe_path,
             Some("Inactive"),
             Some(&format!("Active (PID {pid})")),
-            &policy.reason,
+            &format!("{} {}", policy.reason, opt_note),
         )
         .map_err(|e| e.to_string())?;
 
@@ -408,6 +504,12 @@ fn set_gaming_mode_manual(
     let tier = selected
         .map(|g| g.safety_tier)
         .unwrap_or(SafetyTier::Standard);
+    let app_settings = state.db.get_app_settings().map_err(|e| e.to_string())?;
+    let perf = selected
+        .map(|g| g.performance_profile)
+        .unwrap_or(app_settings.default_performance_profile);
+    let focus_on = app_settings.focus_dnd_enabled
+        && selected.map(|g| g.focus_enabled).unwrap_or(true);
     let overlay_settings = state.db.get_overlay_settings().map_err(|e| e.to_string())?;
 
     if activate {
@@ -422,32 +524,41 @@ fn set_gaming_mode_manual(
         let target_name = selected
             .map(|g| g.display_name.clone())
             .unwrap_or_else(|| "System Profile".to_string());
-        let profile_label = selected
-            .map(|g| {
-                format!(
-                    "{} / {}",
-                    g.safety_tier.as_str(),
-                    g.performance_profile.as_str()
-                )
-            })
-            .unwrap_or_else(|| "Standard / Balanced".to_string());
+        let profile_label = format!("{} / {}", tier.as_str(), perf.as_str());
 
-        {
+        let prev_sid = {
             let mut runtime = state
                 .runtime
                 .lock()
                 .map_err(|_| "Runtime lock poisoned".to_string())?;
             if runtime.session.state != GamingModeState::Inactive {
+                let sid = runtime.session.session_id.clone();
                 let _ = runtime.session.finish_session();
+                sid
+            } else {
+                None
             }
-            runtime.session.begin_session(
+        };
+        if let Some(psid) = prev_sid {
+            let _ = restore_session_snapshots(&state, Some(&psid));
+        }
+
+        let session_id = {
+            let mut runtime = state
+                .runtime
+                .lock()
+                .map_err(|_| "Runtime lock poisoned".to_string())?;
+            let sid = runtime.session.begin_session(
                 selected.map(|g| g.id.clone()),
                 target_name.clone(),
                 profile_label,
                 None,
             )?;
             runtime.saw_active_game_process = false;
-        }
+            sid
+        };
+
+        let opt_note = apply_validated_optimizations(&state, &session_id, tier, perf, focus_on);
 
         state
             .db
@@ -457,18 +568,21 @@ fn set_gaming_mode_manual(
                 &target_name,
                 Some("Inactive"),
                 Some("Active"),
-                &policy.reason,
+                &format!("{} {}", policy.reason, opt_note),
             )
             .map_err(|e| e.to_string())?;
     } else {
-        let maybe_log = {
+        let (ending_sid, maybe_log) = {
             let mut runtime = state
                 .runtime
                 .lock()
                 .map_err(|_| "Runtime lock poisoned".to_string())?;
             runtime.saw_active_game_process = false;
-            runtime.session.finish_session()?
+            let sid = runtime.session.session_id.clone();
+            let log = runtime.session.finish_session()?;
+            (sid, log)
         };
+        let reports = restore_session_snapshots(&state, ending_sid.as_deref());
         if let Some(log) = maybe_log {
             state
                 .db
@@ -483,7 +597,7 @@ fn set_gaming_mode_manual(
                 "System",
                 Some("Active"),
                 Some("Inactive"),
-                "Restored session state",
+                &format!("Restored session state ({} snapshot(s) evaluated)", reports.len()),
             )
             .map_err(|e| e.to_string())?;
     }
@@ -566,6 +680,76 @@ fn respond_hybrid_detection(
 }
 
 #[tauri::command]
+fn scan_background_processes(state: State<'_, AppState>) -> Result<Vec<BackgroundProcessItem>, String> {
+    let protected_apps = state.db.list_protected_apps().map_err(|e| e.to_string())?;
+    let active_pid = state
+        .runtime
+        .lock()
+        .map_err(|_| "Runtime lock poisoned".to_string())?
+        .session
+        .tracked_pid;
+    Ok(state.background.scan_processes(&protected_apps, active_pid))
+}
+
+#[tauri::command]
+fn request_graceful_close_app(
+    state: State<'_, AppState>,
+    pid: u32,
+) -> Result<GracefulCloseOutcome, String> {
+    let protected_apps = state.db.list_protected_apps().map_err(|e| e.to_string())?;
+    let active_pid = state
+        .runtime
+        .lock()
+        .map_err(|_| "Runtime lock poisoned".to_string())?
+        .session
+        .tracked_pid;
+    let outcome = state
+        .background
+        .request_graceful_close(pid, &protected_apps, active_pid)?;
+    state
+        .db
+        .record_audit(
+            "BackgroundAppManager",
+            "RequestGracefulClose",
+            &outcome.process_name,
+            Some(&format!("PID {pid}")),
+            None,
+            &outcome.message,
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(outcome)
+}
+
+#[tauri::command]
+fn restore_pending_snapshots(state: State<'_, AppState>) -> Result<Vec<RecoveryReportItem>, String> {
+    let reports = restore_session_snapshots(&state, None);
+    Ok(reports)
+}
+
+#[tauri::command]
+fn dismiss_pending_snapshots(state: State<'_, AppState>) -> Result<(), String> {
+    let snapshots = state.db.list_pending_snapshots().map_err(|e| e.to_string())?;
+    for snap in snapshots {
+        state
+            .db
+            .update_snapshot_status(&snap.id, "SkippedUserModified")
+            .map_err(|e| e.to_string())?;
+        state
+            .db
+            .record_audit(
+                "RecoveryManager",
+                "DismissPendingSnapshot",
+                &snap.target_setting,
+                Some("Active"),
+                Some("SkippedUserModified"),
+                "User chose to keep current Windows configuration",
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn list_protected_apps(state: State<'_, AppState>) -> Result<Vec<ProtectedApp>, String> {
     state.db.list_protected_apps().map_err(|e| e.to_string())
 }
@@ -640,6 +824,7 @@ pub fn run() {
         monitor: PerformanceMonitoringEngine::new(),
         safety: AdaptiveSafetyEngine,
         detector: GameDetectionEngine::new(),
+        background: BackgroundAppManager::new(),
         runtime: Mutex::new(RuntimeCoordinator {
             session: GameSessionManager::new(),
             saw_active_game_process: false,
@@ -669,6 +854,10 @@ pub fn run() {
             suspend_gaming_mode,
             resume_gaming_mode,
             respond_hybrid_detection,
+            scan_background_processes,
+            request_graceful_close_app,
+            restore_pending_snapshots,
+            dismiss_pending_snapshots,
             list_protected_apps,
             add_protected_app,
             remove_protected_app,

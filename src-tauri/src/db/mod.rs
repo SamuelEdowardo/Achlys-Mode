@@ -224,6 +224,51 @@ impl DatabaseManager {
             )?;
         }
 
+        let rules = [
+            (
+                "rule-protected",
+                "protect_whitelist",
+                "ProtectedApps",
+                1,
+                "Protected apps remain untouched and keep notification exemptions.",
+            ),
+            (
+                "rule-essential",
+                "protect_essential",
+                "EssentialSystem",
+                1,
+                "Essential Windows and anti-cheat processes remain read-only.",
+            ),
+            (
+                "rule-low-prio",
+                "graceful_low_priority",
+                "LowPriority",
+                3,
+                "Low-priority helpers may be closed gracefully via WM_CLOSE upon user approval.",
+            ),
+            (
+                "rule-background",
+                "recommend_background",
+                "BackgroundApps",
+                2,
+                "Background user apps require explicit user confirmation before graceful close.",
+            ),
+            (
+                "rule-unknown",
+                "monitor_unknown",
+                "UnknownApps",
+                1,
+                "Unknown processes are monitored only and never modified automatically.",
+            ),
+        ];
+        for (id, key, cat, lvl, desc) in rules {
+            conn.execute(
+                "INSERT OR IGNORE INTO optimization_rules (id, rule_key, category, action_level, enabled, description)
+                 VALUES (?1, ?2, ?3, ?4, 1, ?5)",
+                params![id, key, cat, lvl, desc],
+            )?;
+        }
+
         Ok(())
     }
 
@@ -827,6 +872,58 @@ impl DatabaseManager {
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
+    }
+
+    pub fn list_snapshots_for_session(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<SystemSnapshot>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, session_id, target_setting, original_value, applied_value, status, created_at
+             FROM system_snapshots
+             WHERE session_id = ?1 AND status = 'Active'
+             ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map(params![session_id], |row| {
+            Ok(SystemSnapshot {
+                id: row.get(0)?,
+                session_id: row.get(1)?,
+                target_setting: row.get(2)?,
+                original_value: row.get(3)?,
+                applied_value: row.get(4)?,
+                status: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
+    }
+
+    pub fn save_system_snapshot(&self, snapshot: &SystemSnapshot) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO system_snapshots (id, session_id, target_setting, original_value, applied_value, status, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                snapshot.id,
+                snapshot.session_id,
+                snapshot.target_setting,
+                snapshot.original_value,
+                snapshot.applied_value,
+                snapshot.status,
+                snapshot.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_snapshot_status(&self, snapshot_id: &str, status: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        conn.execute(
+            "UPDATE system_snapshots SET status = ?1 WHERE id = ?2",
+            params![status, snapshot_id],
+        )?;
+        Ok(())
     }
 
     pub fn list_session_logs(&self, limit: usize) -> Result<Vec<SessionLogEntry>, DbError> {

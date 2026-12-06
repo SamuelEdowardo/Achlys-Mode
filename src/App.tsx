@@ -4,6 +4,7 @@ import { achlysApi, isTauriRuntime } from './lib/tauriBridge';
 import type {
   AppSettings,
   AuditLogEntry,
+  BackgroundProcessItem,
   CockpitStatusPayload,
   DatabaseHealthReport,
   GameEntry,
@@ -83,6 +84,8 @@ export function App() {
   const [sessionLogs, setSessionLogs] = useState<SessionLogEntry[]>([]);
   const [dbHealth, setDbHealth] = useState<DatabaseHealthReport | null>(null);
   const [metricsHistory, setMetricsHistory] = useState<SystemMetricsSample[]>([]);
+  const [backgroundProcesses, setBackgroundProcesses] = useState<BackgroundProcessItem[]>([]);
+  const [scanningProcesses, setScanningProcesses] = useState(false);
 
   const desktopRuntime = isTauriRuntime();
 
@@ -101,6 +104,7 @@ export function App() {
         sessionsRes,
         healthRes,
         historyRes,
+        bgRes,
       ] = await Promise.all([
         achlysApi.getCockpitStatus(),
         achlysApi.listGames(),
@@ -112,6 +116,7 @@ export function App() {
         achlysApi.listSessionLogs(50),
         achlysApi.getDatabaseHealth(),
         achlysApi.getMetricsHistory(60),
+        achlysApi.scanBackgroundProcesses(),
       ]);
 
       setCockpit(cockpitRes);
@@ -125,6 +130,7 @@ export function App() {
       setSessionLogs(sessionsRes);
       setDbHealth(healthRes);
       setMetricsHistory(historyRes);
+      setBackgroundProcesses(bgRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -211,6 +217,33 @@ export function App() {
     const updated = await achlysApi.respondHybridDetection(gameId, approve);
     setCockpit(updated);
     setAuditLogs(await achlysApi.listAuditLogs(50));
+  }
+
+  async function handleScanBackgroundProcesses() {
+    setScanningProcesses(true);
+    try {
+      const list = await achlysApi.scanBackgroundProcesses();
+      setBackgroundProcesses(list);
+    } finally {
+      setScanningProcesses(false);
+    }
+  }
+
+  async function handleRequestGracefulClose(pid: number) {
+    const outcome = await achlysApi.requestGracefulCloseApp(pid);
+    await Promise.all([handleScanBackgroundProcesses(), refreshAuxiliaryLogs()]);
+    return outcome;
+  }
+
+  async function handleRestorePendingSnapshots() {
+    const reports = await achlysApi.restorePendingSnapshots();
+    await refreshAuxiliaryLogs();
+    return reports;
+  }
+
+  async function handleDismissPendingSnapshots() {
+    await achlysApi.dismissPendingSnapshots();
+    await refreshAuxiliaryLogs();
   }
 
   async function handleAddGame(input: NewGameInput) {
@@ -325,6 +358,8 @@ export function App() {
           onSuspend={handleSuspend}
           onResume={handleResume}
           onRespondHybrid={handleRespondHybrid}
+          onRestorePendingSnapshots={handleRestorePendingSnapshots}
+          onDismissPendingSnapshots={handleDismissPendingSnapshots}
           onNavigate={setActivePage}
         />
       )}
@@ -347,6 +382,12 @@ export function App() {
           settings={appSettings}
           protectedApps={protectedApps}
           snapshots={cockpit?.pendingRecoverySnapshots ?? []}
+          backgroundProcesses={backgroundProcesses}
+          scanningProcesses={scanningProcesses}
+          onScanProcesses={handleScanBackgroundProcesses}
+          onRequestGracefulClose={handleRequestGracefulClose}
+          onRestoreSnapshots={handleRestorePendingSnapshots}
+          onDismissSnapshots={handleDismissPendingSnapshots}
           onUpdateSettings={handleUpdateSettings}
           onAddProtectedApp={handleAddProtectedApp}
           onRemoveProtectedApp={handleRemoveProtectedApp}

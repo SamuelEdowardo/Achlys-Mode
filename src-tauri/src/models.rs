@@ -301,6 +301,37 @@ pub struct PolicyCheckResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BackgroundProcessItem {
+    pub pid: u32,
+    pub process_name: String,
+    pub exe_path: String,
+    pub cpu_usage_pct: f32,
+    pub memory_bytes: u64,
+    pub category: AppCategory,
+    pub recommendation_reason: Option<String>,
+    pub can_request_graceful_close: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GracefulCloseOutcome {
+    pub pid: u32,
+    pub process_name: String,
+    pub attempted: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryReportItem {
+    pub snapshot_id: String,
+    pub target_setting: String,
+    pub outcome: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CockpitStatusPayload {
     pub gaming_mode_state: GamingModeState,
     pub active_game: Option<GameEntry>,
@@ -311,6 +342,7 @@ pub struct CockpitStatusPayload {
     pub pending_recovery_snapshots: Vec<SystemSnapshot>,
     pub latest_metrics: SystemMetricsSample,
     pub protected_apps_count: usize,
+    pub background_candidates_count: usize,
     pub focus_dnd_enabled: bool,
     pub activation_mode: ActivationMode,
     pub session_id: Option<String>,

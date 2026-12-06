@@ -1,10 +1,16 @@
 import { useState } from 'react';
-import { StatusBadge } from '../components/StatusBadge';
+import { ModalDialog } from '../components/ModalDialog';
+import { StatusBadge, type BadgeTone } from '../components/StatusBadge';
+import { isTauriRuntime } from '../lib/tauriBridge';
 import type {
   ActivationMode,
+  AppCategory,
   AppSettings,
+  BackgroundProcessItem,
+  GracefulCloseOutcome,
   PerformanceProfile,
   ProtectedApp,
+  RecoveryReportItem,
   SystemSnapshot,
 } from '../types/achlys';
 
@@ -12,6 +18,12 @@ interface GamingModeViewProps {
   settings: AppSettings;
   protectedApps: ProtectedApp[];
   snapshots: SystemSnapshot[];
+  backgroundProcesses: BackgroundProcessItem[];
+  scanningProcesses: boolean;
+  onScanProcesses: () => Promise<void>;
+  onRequestGracefulClose: (pid: number) => Promise<GracefulCloseOutcome>;
+  onRestoreSnapshots: () => Promise<RecoveryReportItem[]>;
+  onDismissSnapshots: () => Promise<void>;
   onUpdateSettings: (next: AppSettings) => Promise<void>;
   onAddProtectedApp: (processName: string, displayName: string) => Promise<void>;
   onRemoveProtectedApp: (id: string) => Promise<void>;
@@ -22,12 +34,12 @@ const ACTIVATION_MODES: { value: ActivationMode; label: string; hint: string }[]
   {
     value: 'Automatic',
     label: 'Automatic',
-    hint: 'Reserved for Phase 2 game detection triggers.',
+    hint: 'Automatically activates on registered game detection and restores on exit.',
   },
   {
     value: 'Hybrid',
     label: 'Hybrid',
-    hint: 'Prompt before applying optimizations on game launch.',
+    hint: 'Prompts for explicit approval when a registered game is detected running.',
   },
 ];
 
@@ -37,10 +49,37 @@ const PERFORMANCE_PROFILES: { value: PerformanceProfile; label: string }[] = [
   { value: 'Performance', label: 'Performance Mode' },
 ];
 
+const CATEGORY_LABELS: Record<AppCategory, string> = {
+  ProtectedApps: 'Protected Apps',
+  EssentialSystem: 'Essential System',
+  LowPriority: 'Low Priority',
+  BackgroundApps: 'Background Apps',
+  UnknownApps: 'Unknown Apps',
+};
+
+function categoryTone(category: AppCategory): BadgeTone {
+  switch (category) {
+    case 'ProtectedApps':
+    case 'EssentialSystem':
+      return 'safe';
+    case 'LowPriority':
+    case 'BackgroundApps':
+      return 'warn';
+    default:
+      return 'neutral';
+  }
+}
+
 export function GamingModeView({
   settings,
   protectedApps,
   snapshots,
+  backgroundProcesses,
+  scanningProcesses,
+  onScanProcesses,
+  onRequestGracefulClose,
+  onRestoreSnapshots,
+  onDismissSnapshots,
   onUpdateSettings,
   onAddProtectedApp,
   onRemoveProtectedApp,
@@ -50,11 +89,20 @@ export function GamingModeView({
   const [appError, setAppError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const [categoryFilter, setCategoryFilter] = useState<'ALL' | AppCategory>('ALL');
+  const [confirmTarget, setConfirmTarget] = useState<BackgroundProcessItem | null>(null);
+  const [bgFeedback, setBgFeedback] = useState<string | null>(null);
+  const [closingPid, setClosingPid] = useState<number | null>(null);
+
+  const filteredProcesses = backgroundProcesses.filter((item) =>
+    categoryFilter === 'ALL' ? true : item.category === categoryFilter
+  );
+
   async function handleAddApp(event: React.FormEvent) {
     event.preventDefault();
     setAppError(null);
     if (!procName.trim() || !appDisplayName.trim()) {
-      setAppError('Process name (e.g. teamviewer.exe) and display name are required.');
+      setAppError('Process name (e.g. ts3client_win64.exe) and display name are required.');
       return;
     }
     setSaving(true);
@@ -69,6 +117,21 @@ export function GamingModeView({
     }
   }
 
+  async function executeGracefulClose(proc: BackgroundProcessItem) {
+    setClosingPid(proc.pid);
+    setBgFeedback(null);
+    try {
+      const outcome = await onRequestGracefulClose(proc.pid);
+      setBgFeedback(outcome.message);
+      setConfirmTarget(null);
+    } catch (err) {
+      setBgFeedback(err instanceof Error ? err.message : String(err));
+      setConfirmTarget(null);
+    } finally {
+      setClosingPid(null);
+    }
+  }
+
   return (
     <>
       <div>
@@ -79,7 +142,7 @@ export function GamingModeView({
           Gaming Mode
         </h1>
         <p className="m-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
-          Configure session activation behavior, Focus exemptions, and Protected Apps.
+          Configure session activation behavior, Focus exemptions, background inspection, and Protected Apps.
         </p>
       </div>
 
@@ -172,7 +235,7 @@ export function GamingModeView({
               Focus &amp; Windows Do Not Disturb
             </h2>
             <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Suppresses non-essential notifications during active sessions without modifying Discord.
+              Suppresses non-essential Windows toast notifications during Standard sessions without modifying Discord.
             </p>
           </div>
           <button
@@ -187,6 +250,129 @@ export function GamingModeView({
             {settings.focusDndEnabled ? 'Focus DND: ON' : 'Focus DND: OFF'}
           </button>
         </div>
+      </section>
+
+      {/* Background App Optimization Inspector (5 Categories, Levels 1-3) */}
+      <section aria-labelledby="bg-inspector-heading" className="surface-panel p-5 flex flex-col gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 id="bg-inspector-heading" className="m-0 text-base font-semibold">
+              Background App Optimization Inspector
+            </h2>
+            <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              Detects running processes across 5 safety categories. Only Low Priority and Background Apps may request graceful WM_CLOSE.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="bg-category-filter" className="visually-hidden">
+              Filter process category
+            </label>
+            <select
+              id="bg-category-filter"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value as 'ALL' | AppCategory)}
+              className="input-control w-auto"
+            >
+              <option value="ALL">All Categories</option>
+              <option value="LowPriority">Low Priority</option>
+              <option value="BackgroundApps">Background Apps</option>
+              <option value="ProtectedApps">Protected Apps</option>
+              <option value="EssentialSystem">Essential System</option>
+              <option value="UnknownApps">Unknown Apps</option>
+            </select>
+            <button
+              type="button"
+              disabled={scanningProcesses}
+              onClick={() => void onScanProcesses()}
+              className="btn-secondary"
+            >
+              {scanningProcesses ? 'Scanning...' : 'Scan Running Processes'}
+            </button>
+          </div>
+        </div>
+
+        {bgFeedback && (
+          <p role="status" className="m-0 text-xs" style={{ color: 'var(--accent-text)' }}>
+            {bgFeedback}
+          </p>
+        )}
+
+        {scanningProcesses && backgroundProcesses.length === 0 ? (
+          <p className="m-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
+            Scanning running user processes...
+          </p>
+        ) : filteredProcesses.length === 0 ? (
+          <p className="m-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
+            {!isTauriRuntime()
+              ? 'No background optimization candidates found in browser preview. Live Windows process inspection runs inside the Tauri desktop runtime.'
+              : 'No background processes match the current filter.'}
+          </p>
+        ) : (
+          <div
+            className="table-wrapper"
+            tabIndex={0}
+            role="region"
+            aria-label="Running background processes"
+          >
+            <table className="responsive-table">
+              <thead>
+                <tr>
+                  <th scope="col">Process</th>
+                  <th scope="col">CPU / RAM</th>
+                  <th scope="col">Category</th>
+                  <th scope="col">Policy Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredProcesses.map((proc) => (
+                  <tr key={proc.pid}>
+                    <th scope="row" className="font-medium">
+                      <div className="flex flex-col gap-0.5">
+                        <span>{proc.processName}</span>
+                        <span className="font-mono-data text-xs" style={{ color: 'var(--text-muted)' }}>
+                          PID {proc.pid}
+                        </span>
+                      </div>
+                    </th>
+                    <td data-label="CPU / RAM" className="font-mono-data text-xs">
+                      {proc.cpuUsagePct.toFixed(1)}% / {(proc.memoryBytes / (1024 * 1024)).toFixed(0)} MiB
+                    </td>
+                    <td data-label="Category">
+                      <StatusBadge
+                        tone={categoryTone(proc.category)}
+                        label={CATEGORY_LABELS[proc.category]}
+                      />
+                    </td>
+                    <td data-label="Policy Action">
+                      {proc.canRequestGracefulClose ? (
+                        <button
+                          type="button"
+                          disabled={closingPid === proc.pid}
+                          onClick={() => {
+                            if (settings.confirmBeforeCloseApps) {
+                              setConfirmTarget(proc);
+                            } else {
+                              void executeGracefulClose(proc);
+                            }
+                          }}
+                          className="btn-secondary text-xs min-h-[44px] px-3"
+                        >
+                          {closingPid === proc.pid ? 'Closing...' : 'Request Graceful Close'}
+                        </button>
+                      ) : (
+                        <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                          {proc.category === 'UnknownApps'
+                            ? 'Monitor Only'
+                            : 'Protected (Read-Only)'}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* Protected Apps Whitelist */}
@@ -285,42 +471,88 @@ export function GamingModeView({
         </div>
       </section>
 
-      {/* Background Apps & Snapshot Inspector */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section aria-labelledby="bg-inspector-heading" className="surface-panel p-5 flex flex-col gap-2">
-          <h2 id="bg-inspector-heading" className="m-0 text-base font-semibold">
-            Background App Optimization Inspector
-          </h2>
-          <p className="m-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            No background optimization candidates found in Phase 1 Foundation. Live process
-            classification across the 5 safety categories activates in Phase 3.
-          </p>
-        </section>
-
-        <section aria-labelledby="snapshots-heading" className="surface-panel p-5 flex flex-col gap-2">
+      {/* Auto Restore & Active Snapshots Inspector */}
+      <section aria-labelledby="snapshots-heading" className="surface-panel p-5 flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="snapshots-heading" className="m-0 text-base font-semibold">
             Auto Restore &amp; Active Snapshots
           </h2>
-          {snapshots.length === 0 ? (
-            <p className="m-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
-              No active OS modification snapshots stored. System settings remain at baseline.
-            </p>
-          ) : (
-            <ul className="list-none m-0 p-0 flex flex-col gap-2">
-              {snapshots.map((snap) => (
-                <li
-                  key={snap.id}
-                  className="p-2.5 text-xs flex justify-between gap-2 border"
-                  style={{ borderRadius: 'var(--radius-sm)', borderColor: 'var(--border-subtle)' }}
-                >
-                  <span className="font-mono-data">{snap.targetSetting}</span>
-                  <span>{snap.status}</span>
-                </li>
-              ))}
-            </ul>
+          {snapshots.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void onRestoreSnapshots()}
+                className="btn-primary text-xs"
+              >
+                Restore Pending Snapshots
+              </button>
+              <button
+                type="button"
+                onClick={() => void onDismissSnapshots()}
+                className="btn-secondary text-xs"
+              >
+                Dismiss &amp; Keep Current
+              </button>
+            </div>
           )}
-        </section>
-      </div>
+        </div>
+
+        {snapshots.length === 0 ? (
+          <p className="m-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
+            No active OS modification snapshots stored. System settings remain at baseline.
+          </p>
+        ) : (
+          <ul className="list-none m-0 p-0 flex flex-col gap-2">
+            {snapshots.map((snap) => (
+              <li
+                key={snap.id}
+                className="p-3 text-xs flex flex-wrap justify-between gap-2 border"
+                style={{ borderRadius: 'var(--radius-sm)', borderColor: 'var(--border-subtle)' }}
+              >
+                <span className="font-mono-data">
+                  {snap.targetSetting}: {snap.originalValue} -&gt; {snap.appliedValue}
+                </span>
+                <StatusBadge tone="warn" label={snap.status} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* Graceful Close Confirmation Modal */}
+      <ModalDialog
+        open={confirmTarget !== null}
+        title={confirmTarget ? `Close ${confirmTarget.processName}?` : 'Close Background App'}
+        onClose={() => setConfirmTarget(null)}
+      >
+        {confirmTarget && (
+          <div className="flex flex-col gap-4">
+            <p className="m-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
+              Achlys Mode will send a standard Windows close request (WM_CLOSE) to{' '}
+              <strong>{confirmTarget.processName}</strong> (PID {confirmTarget.pid}). Force
+              termination is never used automatically so unsaved work prompts remain intact.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setConfirmTarget(null)}
+                className="btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={closingPid === confirmTarget.pid}
+                onClick={() => void executeGracefulClose(confirmTarget)}
+                className="btn-primary"
+              >
+                Send Graceful Close
+              </button>
+            </div>
+          </div>
+        )}
+      </ModalDialog>
     </>
   );
 }

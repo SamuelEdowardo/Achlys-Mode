@@ -177,6 +177,31 @@ export interface DatabaseHealthReport {
   lastBackupPath: string | null;
 }
 
+export interface BackgroundProcessItem {
+  pid: number;
+  processName: string;
+  exePath: string;
+  cpuUsagePct: number;
+  memoryBytes: number;
+  category: AppCategory;
+  recommendationReason: string | null;
+  canRequestGracefulClose: boolean;
+}
+
+export interface GracefulCloseOutcome {
+  pid: number;
+  processName: string;
+  attempted: boolean;
+  message: string;
+}
+
+export interface RecoveryReportItem {
+  snapshotId: string;
+  targetSetting: string;
+  outcome: string;
+  detail: string;
+}
+
 export interface CockpitStatusPayload {
   gamingModeState: GamingModeState;
   activeGame: GameEntry | null;
@@ -187,6 +212,7 @@ export interface CockpitStatusPayload {
   pendingRecoverySnapshots: SystemSnapshot[];
   latestMetrics: SystemMetricsSample;
   protectedAppsCount: number;
+  backgroundCandidatesCount: number;
   focusDndEnabled: boolean;
   activationMode: ActivationMode;
   sessionId: string | null;
