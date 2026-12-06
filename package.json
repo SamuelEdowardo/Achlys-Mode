@@ -1,7 +1,7 @@
 {
   "name": "achlys-mode",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0-rc.1",
   "description": "Windows Desktop Gaming Optimization and Background Resource Management Utility",
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview --port 4173 --strictPort",
     "test": "vitest run",
+    "verify:release": "node scripts/verify-release.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

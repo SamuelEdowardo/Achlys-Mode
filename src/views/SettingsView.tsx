@@ -286,7 +286,7 @@ export function SettingsView({
               Audit Logs &amp; Diagnostics
             </h2>
             <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Achlys Mode v0.1.0 (Phase 1 Foundation)
+              Achlys Mode v1.0.0-rc.1 (Release Candidate)
             </p>
           </div>
           <div className="flex items-center gap-2">

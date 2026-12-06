@@ -128,6 +128,37 @@ mod tests {
     }
 
     #[test]
+    fn valorant_and_vanguard_stay_read_only_and_overlay_blocked() {
+        let engine = AdaptiveSafetyEngine;
+        let overlay = OverlaySettings {
+            global_enabled: true,
+            position: "top-right".to_string(),
+            opacity_pct: 90,
+            show_cpu: true,
+            show_ram: true,
+            show_gpu: true,
+            show_vram: true,
+            show_temp: true,
+            show_fps: false,
+        };
+
+        let result = engine.evaluate_gaming_activation(
+            SafetyTier::Competitive,
+            &overlay,
+            Some("Allow"),
+        );
+        assert_eq!(result.overlay_status, OverlayStatus::BlockedBySafety);
+
+        let suspended = engine.resolve_overlay_status(
+            SafetyTier::Standard,
+            &overlay,
+            Some("Allow"),
+            GamingModeState::Suspended,
+        );
+        assert_eq!(suspended, OverlayStatus::TemporarilySuspended);
+    }
+
+    #[test]
     fn protected_and_essential_apps_cannot_be_closed() {
         let engine = AdaptiveSafetyEngine;
         let protected = vec![ProtectedApp {
