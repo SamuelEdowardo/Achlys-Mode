@@ -28,7 +28,8 @@ impl PerformanceMonitoringEngine {
         let mut system = System::new_with_specifics(refresh);
         system.refresh_cpu_usage();
         system.refresh_memory();
-        let components = Components::new_with_refreshed_list();
+        // Defer temperature sensor refresh off the main startup thread so sysinfo WMI COM (MTA) does not conflict with Tauri OleInitialize (STA).
+        let components = Components::new();
         let pdh_gpu = PdhGpuSampler::new();
 
         Self {
