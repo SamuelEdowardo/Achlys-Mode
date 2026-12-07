@@ -265,6 +265,41 @@ describe('Achlys Mode Phase 2 UI', () => {
     });
   });
 
+  it('switches cleanly across Demon, Futuristic, Ghost, and Pink UI themes with Light/Dark parity', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Cockpit', level: 1 })).toBeTruthy();
+    });
+
+    expect(document.documentElement.dataset.skin).toBe('demon');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Futuristic' }));
+    await waitFor(() => {
+      expect(document.documentElement.dataset.skin).toBe('futuristic');
+      expect(document.documentElement.dataset.theme).toBe('dark');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ghost' }));
+    await waitFor(() => {
+      expect(document.documentElement.dataset.skin).toBe('ghost');
+      expect(document.documentElement.dataset.theme).toBe('dark');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pink' }));
+    await waitFor(() => {
+      expect(document.documentElement.dataset.skin).toBe('pink');
+      expect(document.documentElement.dataset.theme).toBe('light');
+    });
+
+    // Light/Dark toggle still switches Pink into Velvet Rose Dark cleanly.
+    const toggleBtn = screen.getAllByRole('button', { name: /Switch to Dark/i })[0];
+    fireEvent.click(toggleBtn);
+    await waitFor(() => {
+      expect(document.documentElement.dataset.skin).toBe('pink');
+      expect(document.documentElement.dataset.theme).toBe('dark');
+    });
+  });
+
   it('renders ExternalOverlayWindow safely when overlay is disabled by default', async () => {
     render(<ExternalOverlayWindow />);
     await waitFor(() => {

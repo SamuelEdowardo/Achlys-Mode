@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { achlysApi, isTauriRuntime } from '../lib/tauriBridge';
-import type { OverlayWindowPayload } from '../types/achlys';
+import type { OverlayWindowPayload, UiThemePreset } from '../types/achlys';
+
+const HUD_ACCENT_BY_SKIN: Record<UiThemePreset, string> = {
+  demon: '#FB7185',
+  futuristic: '#38BDF8',
+  ghost: '#5EEAD4',
+  pink: '#F9A8D4',
+};
 
 function formatGiB(bytes: number | null): string {
   if (bytes === null) return 'N/A';
@@ -70,6 +77,7 @@ export function ExternalOverlayWindow() {
   const alignRight = payload?.settings.position.endsWith('right') ?? true;
   const alignBottom = payload?.settings.position.startsWith('bottom') ?? false;
   const isStandardScale = payload?.settings.hudScale === 'standard';
+  const hudAccent = payload ? (HUD_ACCENT_BY_SKIN[payload.uiTheme] ?? '#FB7185') : '#FB7185';
   const m = payload?.metrics;
 
   return (
@@ -90,7 +98,7 @@ export function ExternalOverlayWindow() {
           alignRight ? 'flex-row-reverse' : 'flex-row'
         }`}
       >
-        <span className="text-[10px] font-semibold tracking-wider" style={{ color: '#FB7185' }}>
+        <span className="text-[10px] font-semibold tracking-wider" style={{ color: hudAccent }}>
           ACHLYS OVERLAY
         </span>
         {(payload?.activeGameName || payload?.foregroundAppName) && payload.status === 'Enabled' && (

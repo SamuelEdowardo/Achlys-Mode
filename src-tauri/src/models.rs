@@ -203,6 +203,7 @@ pub struct ExecutableInspection {
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub theme: String,
+    pub ui_theme: String,
     pub launch_on_startup: bool,
     pub default_performance_profile: PerformanceProfile,
     pub default_activation_mode: ActivationMode,
@@ -380,6 +381,7 @@ pub struct OverlayWindowPayload {
     pub active_game_name: Option<String>,
     pub foreground_app_name: Option<String>,
     pub safety_tier: SafetyTier,
+    pub ui_theme: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

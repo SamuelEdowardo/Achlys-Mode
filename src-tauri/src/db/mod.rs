@@ -158,6 +158,12 @@ impl DatabaseManager {
         conn.execute_batch(SCHEMA_V1_SQL)?;
 
         let app_cols = Self::table_columns(conn, "app_settings")?;
+        if !app_cols.iter().any(|n| n == "ui_theme") {
+            conn.execute(
+                "ALTER TABLE app_settings ADD COLUMN ui_theme TEXT NOT NULL DEFAULT 'demon'",
+                [],
+            )?;
+        }
         if !app_cols.iter().any(|n| n == "prioritize_foreground_app") {
             conn.execute(
                 "ALTER TABLE app_settings ADD COLUMN prioritize_foreground_app INTEGER NOT NULL DEFAULT 1",
@@ -210,11 +216,11 @@ impl DatabaseManager {
         let now = Utc::now().to_rfc3339();
         conn.execute(
             "INSERT OR IGNORE INTO app_settings (
-                id, theme, launch_on_startup, default_performance_profile,
+                id, theme, ui_theme, launch_on_startup, default_performance_profile,
                 default_activation_mode, refresh_interval_ms, log_level,
                 confirm_before_close_apps, focus_dnd_enabled, prioritize_foreground_app,
                 minimize_to_tray, global_hotkey_enabled, focus_excluded_processes, updated_at
-            ) VALUES (1, 'dark', 0, 'Balanced', 'Manual', 1000, 'info', 1, 1, 1, 1, 1, '', ?1)",
+            ) VALUES (1, 'dark', 'demon', 0, 'Balanced', 'Manual', 1000, 'info', 1, 1, 1, 1, 1, '', ?1)",
             params![now],
         )?;
 
@@ -455,16 +461,21 @@ impl DatabaseManager {
     pub fn get_app_settings(&self) -> Result<AppSettings, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
         conn.query_row(
-            "SELECT theme, launch_on_startup, default_performance_profile,
+            "SELECT theme, ui_theme, launch_on_startup, default_performance_profile,
                     default_activation_mode, refresh_interval_ms, log_level,
                     confirm_before_close_apps, focus_dnd_enabled, prioritize_foreground_app,
                     minimize_to_tray, global_hotkey_enabled, focus_excluded_processes
              FROM app_settings WHERE id = 1",
             [],
             |row| {
-                let profile_str: String = row.get(2)?;
-                let mode_str: String = row.get(3)?;
-                let excluded_raw: String = row.get(11)?;
+                let raw_skin: String = row.get(1)?;
+                let ui_theme = match raw_skin.as_str() {
+                    "demon" | "futuristic" | "ghost" | "pink" => raw_skin,
+                    _ => "demon".to_string(),
+                };
+                let profile_str: String = row.get(3)?;
+                let mode_str: String = row.get(4)?;
+                let excluded_raw: String = row.get(12)?;
                 let focus_excluded_processes = excluded_raw
                     .split(',')
                     .map(|s| s.trim().to_ascii_lowercase())
@@ -472,16 +483,17 @@ impl DatabaseManager {
                     .collect();
                 Ok(AppSettings {
                     theme: row.get(0)?,
-                    launch_on_startup: row.get::<_, i64>(1)? != 0,
+                    ui_theme,
+                    launch_on_startup: row.get::<_, i64>(2)? != 0,
                     default_performance_profile: PerformanceProfile::from_str_lossy(&profile_str),
                     default_activation_mode: ActivationMode::from_str_lossy(&mode_str),
-                    refresh_interval_ms: row.get(4)?,
-                    log_level: row.get(5)?,
-                    confirm_before_close_apps: row.get::<_, i64>(6)? != 0,
-                    focus_dnd_enabled: row.get::<_, i64>(7)? != 0,
-                    prioritize_foreground_app: row.get::<_, i64>(8)? != 0,
-                    minimize_to_tray: row.get::<_, i64>(9)? != 0,
-                    global_hotkey_enabled: row.get::<_, i64>(10)? != 0,
+                    refresh_interval_ms: row.get(5)?,
+                    log_level: row.get(6)?,
+                    confirm_before_close_apps: row.get::<_, i64>(7)? != 0,
+                    focus_dnd_enabled: row.get::<_, i64>(8)? != 0,
+                    prioritize_foreground_app: row.get::<_, i64>(9)? != 0,
+                    minimize_to_tray: row.get::<_, i64>(10)? != 0,
+                    global_hotkey_enabled: row.get::<_, i64>(11)? != 0,
                     focus_excluded_processes,
                 })
             },
@@ -492,6 +504,14 @@ impl DatabaseManager {
     pub fn update_app_settings(&self, settings: &AppSettings) -> Result<AppSettings, DbError> {
         if settings.theme != "dark" && settings.theme != "light" {
             return Err(DbError::Validation("Theme must be 'dark' or 'light'.".into()));
+        }
+        if !matches!(
+            settings.ui_theme.as_str(),
+            "demon" | "futuristic" | "ghost" | "pink"
+        ) {
+            return Err(DbError::Validation(
+                "UI theme must be one of: demon, futuristic, ghost, pink.".into(),
+            ));
         }
         if settings.refresh_interval_ms < 500 || settings.refresh_interval_ms > 10000 {
             return Err(DbError::Validation(
@@ -516,21 +536,23 @@ impl DatabaseManager {
             conn.execute(
                 "UPDATE app_settings SET
                     theme = ?1,
-                    launch_on_startup = ?2,
-                    default_performance_profile = ?3,
-                    default_activation_mode = ?4,
-                    refresh_interval_ms = ?5,
-                    log_level = ?6,
-                    confirm_before_close_apps = ?7,
-                    focus_dnd_enabled = ?8,
-                    prioritize_foreground_app = ?9,
-                    minimize_to_tray = ?10,
-                    global_hotkey_enabled = ?11,
-                    focus_excluded_processes = ?12,
-                    updated_at = ?13
+                    ui_theme = ?2,
+                    launch_on_startup = ?3,
+                    default_performance_profile = ?4,
+                    default_activation_mode = ?5,
+                    refresh_interval_ms = ?6,
+                    log_level = ?7,
+                    confirm_before_close_apps = ?8,
+                    focus_dnd_enabled = ?9,
+                    prioritize_foreground_app = ?10,
+                    minimize_to_tray = ?11,
+                    global_hotkey_enabled = ?12,
+                    focus_excluded_processes = ?13,
+                    updated_at = ?14
                  WHERE id = 1",
                 params![
                     settings.theme,
+                    settings.ui_theme,
                     settings.launch_on_startup as i64,
                     settings.default_performance_profile.as_str(),
                     settings.default_activation_mode.as_str(),
@@ -1161,10 +1183,11 @@ mod tests {
         let db = DatabaseManager::open_at(path.clone()).expect("open db");
         let health = db.health_report().expect("health");
         assert!(health.integrity_ok);
-        assert_eq!(health.schema_version, 3);
+        assert_eq!(health.schema_version, 4);
 
         let settings = db.get_app_settings().expect("app settings");
         assert_eq!(settings.theme, "dark");
+        assert_eq!(settings.ui_theme, "demon");
         assert!(settings.prioritize_foreground_app);
         assert!(settings.minimize_to_tray);
         assert!(settings.global_hotkey_enabled);
@@ -1193,6 +1216,17 @@ mod tests {
         assert!(db.update_overlay_settings(&overlay).is_err());
 
         assert!(db.remove_protected_app("prot-discord").is_err());
+
+        let mut bad_skin = db.get_app_settings().expect("settings");
+        bad_skin.ui_theme = "invalid_skin".to_string();
+        assert!(db.update_app_settings(&bad_skin).is_err());
+
+        for valid_skin in ["demon", "futuristic", "ghost", "pink"] {
+            let mut next = db.get_app_settings().expect("settings");
+            next.ui_theme = valid_skin.to_string();
+            let saved = db.update_app_settings(&next).expect("save skin");
+            assert_eq!(saved.ui_theme, valid_skin);
+        }
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }

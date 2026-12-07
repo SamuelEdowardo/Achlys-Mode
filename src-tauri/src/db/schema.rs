@@ -1,4 +1,4 @@
-pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 
 pub const SCHEMA_V1_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS game_profiles (
 CREATE TABLE IF NOT EXISTS app_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     theme TEXT NOT NULL DEFAULT 'dark' CHECK (theme IN ('dark', 'light')),
+    ui_theme TEXT NOT NULL DEFAULT 'demon' CHECK (ui_theme IN ('demon', 'futuristic', 'ghost', 'pink')),
     launch_on_startup INTEGER NOT NULL DEFAULT 0,
     default_performance_profile TEXT NOT NULL DEFAULT 'Balanced' CHECK (default_performance_profile IN ('Eco', 'Balanced', 'Performance')),
     default_activation_mode TEXT NOT NULL DEFAULT 'Manual' CHECK (default_activation_mode IN ('Manual', 'Automatic', 'Hybrid')),

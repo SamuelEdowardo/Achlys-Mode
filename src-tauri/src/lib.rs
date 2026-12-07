@@ -210,6 +210,7 @@ fn build_overlay_payload(state: &AppState) -> Result<OverlayWindowPayload, Strin
         active_game.as_ref().map(|g| g.overlay_override.as_str()),
         runtime.session.state,
     );
+    let app_settings = state.db.get_app_settings().map_err(|e| e.to_string())?;
     let metrics = state.monitor.latest_or_sample();
 
     Ok(OverlayWindowPayload {
@@ -219,6 +220,7 @@ fn build_overlay_payload(state: &AppState) -> Result<OverlayWindowPayload, Strin
         active_game_name: active_game.map(|g| g.display_name),
         foreground_app_name: runtime.foreground_app.as_ref().map(|f| f.display_name.clone()),
         safety_tier: tier,
+        ui_theme: app_settings.ui_theme,
     })
 }
 

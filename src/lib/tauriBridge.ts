@@ -50,6 +50,7 @@ function defaultPreviewStore(): PreviewStore {
     games: [],
     appSettings: {
       theme: 'dark',
+      uiTheme: 'demon',
       launchOnStartup: false,
       defaultPerformanceProfile: 'Balanced',
       defaultActivationMode: 'Manual',
@@ -609,7 +610,7 @@ export const achlysApi = {
     const store = readPreviewStore();
     return {
       dbPath: '%LOCALAPPDATA%\\AchlysMode\\data\\achlys.db',
-      schemaVersion: 3,
+      schemaVersion: 4,
       integrityOk: true,
       integrityMessage: 'Preview storage active (SQLite runs in Tauri desktop backend)',
       corruptionRecovered: false,
@@ -794,6 +795,7 @@ export const achlysApi = {
       activeGameName: cockpit.activeGame?.displayName ?? null,
       foregroundAppName: cockpit.foregroundApp?.displayName ?? null,
       safetyTier: cockpit.activeSafetyTier,
+      uiTheme: store.appSettings.uiTheme,
     };
   },
 

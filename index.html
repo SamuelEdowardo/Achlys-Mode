@@ -9,13 +9,23 @@
       try {
         var saved = localStorage.getItem('achlys-theme');
         var resolved = saved === 'light' || saved === 'dark' ? saved : 'dark';
+        var savedSkin = localStorage.getItem('achlys-skin');
+        var resolvedSkin =
+          savedSkin === 'demon' ||
+          savedSkin === 'futuristic' ||
+          savedSkin === 'ghost' ||
+          savedSkin === 'pink'
+            ? savedSkin
+            : 'demon';
         document.querySelector('meta[name="color-scheme"]').setAttribute('content', resolved);
         document.documentElement.dataset.theme = resolved;
+        document.documentElement.dataset.skin = resolvedSkin;
         if (window.location.search.indexOf('window=overlay') !== -1) {
           document.documentElement.dataset.window = 'overlay';
         }
       } catch (_err) {
         document.documentElement.dataset.theme = 'dark';
+        document.documentElement.dataset.skin = 'demon';
       }
     </script>
     <title>Cockpit | Achlys Mode</title>

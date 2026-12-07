@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { NavPageId } from '../types/achlys';
+import type { NavPageId, UiThemePreset } from '../types/achlys';
 import {
   AchlysMonogram,
   ActivityIcon,
@@ -41,11 +41,22 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
+const SKIN_META: Record<UiThemePreset, { short: string; label: string; kicker: string }> = {
+  demon: { short: 'Demon', label: 'Demon', kicker: 'SYS.NODE // ABYSS' },
+  futuristic: { short: 'Cyber', label: 'Futuristic', kicker: 'SYS.NODE // CYBER' },
+  ghost: { short: 'Ghost', label: 'Ghost', kicker: 'SYS.NODE // GHOST' },
+  pink: { short: 'Pink', label: 'Pink', kicker: 'SAKURA // ROSE HUD' },
+};
+
+const SKIN_ORDER: UiThemePreset[] = ['demon', 'futuristic', 'ghost', 'pink'];
+
 interface ShellProps {
   activePage: NavPageId;
   onNavigate: (page: NavPageId) => void;
   theme: 'dark' | 'light';
+  uiTheme: UiThemePreset;
   onToggleTheme: () => void;
+  onSelectUiTheme: (skin: UiThemePreset) => void;
   isDesktopRuntime: boolean;
   children: ReactNode;
 }
@@ -54,7 +65,9 @@ export function Shell({
   activePage,
   onNavigate,
   theme,
+  uiTheme,
   onToggleTheme,
+  onSelectUiTheme,
   isDesktopRuntime,
   children,
 }: ShellProps) {
@@ -87,6 +100,8 @@ export function Shell({
   }
 
   const themeActionLabel = theme === 'dark' ? 'Switch to Light' : 'Switch to Dark';
+  const currentSkinMeta = SKIN_META[uiTheme] ?? SKIN_META.demon;
+  const nextCycleSkin = SKIN_ORDER[(SKIN_ORDER.indexOf(uiTheme) + 1) % SKIN_ORDER.length];
 
   return (
     <div
@@ -109,7 +124,7 @@ export function Shell({
           <AchlysMonogram className="shrink-0" />
           <div className="min-w-0 flex flex-col">
             <span className="text-sm font-semibold tracking-wide truncate">ACHLYS MODE</span>
-            <span className="telemetry-kicker truncate">ABYSS // VOID HUD</span>
+            <span className="telemetry-kicker truncate">{currentSkinMeta.kicker}</span>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -206,6 +221,34 @@ export function Shell({
               </div>
             ))}
           </nav>
+
+          <div
+            className="pt-3 flex flex-col gap-2"
+            style={{ borderTop: '1px solid var(--border-subtle)' }}
+          >
+            <span className="telemetry-kicker px-1">UI THEME</span>
+            <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Mobile UI theme selector">
+              {SKIN_ORDER.map((skinId) => {
+                const selected = uiTheme === skinId;
+                return (
+                  <button
+                    key={skinId}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onSelectUiTheme(skinId)}
+                    className="btn-secondary min-h-[36px] px-2 py-1 text-xs"
+                    style={{
+                      borderColor: selected ? 'var(--accent-text)' : 'var(--border-control)',
+                      backgroundColor: selected ? 'var(--bg-nav-active)' : 'var(--bg-surface)',
+                      color: selected ? 'var(--accent-text)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {SKIN_META[skinId].label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </dialog>
 
@@ -227,7 +270,7 @@ export function Shell({
               <AchlysMonogram className="shrink-0" />
               <div className="min-w-0 flex flex-col">
                 <span className="text-sm font-semibold tracking-wide truncate">ACHLYS MODE</span>
-                <span className="telemetry-kicker truncate">SYS.NODE // ABYSS</span>
+                <span className="telemetry-kicker truncate">{currentSkinMeta.kicker}</span>
               </div>
             </div>
           )}
@@ -293,6 +336,48 @@ export function Shell({
           className="p-2.5 flex flex-col gap-2"
           style={{ borderTop: '1px solid var(--border-subtle)' }}
         >
+          {!collapsed ? (
+            <div className="flex flex-col gap-1.5">
+              <div className="px-1 flex items-center justify-between gap-2">
+                <span className="telemetry-kicker">UI THEME</span>
+                <span className="text-[11px] font-mono-data" style={{ color: 'var(--text-muted)' }}>
+                  {currentSkinMeta.label}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="UI theme selector">
+                {SKIN_ORDER.map((skinId) => {
+                  const selected = uiTheme === skinId;
+                  return (
+                    <button
+                      key={skinId}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => onSelectUiTheme(skinId)}
+                      className="btn-secondary min-h-[34px] px-2 py-1 text-xs"
+                      style={{
+                        borderColor: selected ? 'var(--accent-text)' : 'var(--border-control)',
+                        backgroundColor: selected ? 'var(--bg-nav-active)' : 'var(--bg-surface)',
+                        color: selected ? 'var(--accent-text)' : 'var(--text-secondary)',
+                        fontWeight: selected ? 600 : 500,
+                      }}
+                    >
+                      {SKIN_META[skinId].label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onSelectUiTheme(nextCycleSkin)}
+              aria-label={`Switch UI theme (${SKIN_META[nextCycleSkin].label})`}
+              title={`Theme: ${currentSkinMeta.label} (click for ${SKIN_META[nextCycleSkin].label})`}
+              className="btn-secondary w-full min-h-[40px] px-2 text-[11px] font-mono-data"
+            >
+              {currentSkinMeta.short}
+            </button>
+          )}
           {!collapsed && (
             <div className="px-2 flex items-center justify-between gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
               <span className="font-mono-data">

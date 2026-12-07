@@ -17,6 +17,7 @@ import type {
   SafetyPolicySummary,
   SessionLogEntry,
   SystemMetricsSample,
+  UiThemePreset,
   UpdateGameProfileInput,
 } from './types/achlys';
 import { CockpitView } from './views/CockpitView';
@@ -37,6 +38,7 @@ const PAGE_TITLES: Record<NavPageId, string> = {
 
 const FALLBACK_SETTINGS: AppSettings = {
   theme: 'dark',
+  uiTheme: 'demon',
   launchOnStartup: false,
   defaultPerformanceProfile: 'Balanced',
   defaultActivationMode: 'Manual',
@@ -64,14 +66,16 @@ const FALLBACK_OVERLAY: OverlaySettings = {
   hudScale: 'compact',
 };
 
-function applyThemeToDocument(theme: 'dark' | 'light') {
+function applyThemeToDocument(theme: 'dark' | 'light', uiTheme: UiThemePreset) {
   document.documentElement.dataset.theme = theme;
+  document.documentElement.dataset.skin = uiTheme;
   const meta = document.querySelector('meta[name="color-scheme"]');
   if (meta) {
     meta.setAttribute('content', theme);
   }
   try {
     localStorage.setItem('achlys-theme', theme);
+    localStorage.setItem('achlys-skin', uiTheme);
   } catch {
     // Ignore storage errors in restricted webviews.
   }
@@ -133,7 +137,7 @@ export function App() {
       setCockpit(cockpitRes);
       setGames(gamesRes);
       setAppSettings(settingsRes);
-      applyThemeToDocument(settingsRes.theme);
+      applyThemeToDocument(settingsRes.theme, settingsRes.uiTheme);
       setOverlaySettings(overlayRes);
       setProtectedApps(protectedRes);
       setSafetyPolicies(policiesRes);
@@ -173,6 +177,7 @@ export function App() {
         if (!mounted) return;
         setCockpit(cRes);
         setAppSettings(sRes);
+        applyThemeToDocument(sRes.theme, sRes.uiTheme);
         setOverlaySettings(oRes);
         setAuditLogs(aRes);
       });
@@ -215,15 +220,25 @@ export function App() {
 
   async function handleUpdateSettings(next: AppSettings) {
     setAppSettings(next);
+    applyThemeToDocument(next.theme, next.uiTheme);
     const saved = await achlysApi.updateAppSettings(next);
     setAppSettings(saved);
-    applyThemeToDocument(saved.theme);
+    applyThemeToDocument(saved.theme, saved.uiTheme);
     await refreshAuxiliaryLogs();
   }
 
   function handleToggleTheme() {
     const nextTheme = appSettings.theme === 'dark' ? 'light' : 'dark';
     void handleUpdateSettings({ ...appSettings, theme: nextTheme });
+  }
+
+  function handleSelectUiTheme(nextSkin: UiThemePreset) {
+    const defaultPolarity: 'dark' | 'light' = nextSkin === 'pink' ? 'light' : 'dark';
+    void handleUpdateSettings({
+      ...appSettings,
+      uiTheme: nextSkin,
+      theme: defaultPolarity,
+    });
   }
 
   async function handleToggleGamingMode(activate: boolean, gameId: string | null) {
@@ -380,7 +395,9 @@ export function App() {
       activePage={activePage}
       onNavigate={setActivePage}
       theme={appSettings.theme}
+      uiTheme={appSettings.uiTheme}
       onToggleTheme={handleToggleTheme}
+      onSelectUiTheme={handleSelectUiTheme}
       isDesktopRuntime={desktopRuntime}
     >
       {activePage === 'cockpit' && (
@@ -447,6 +464,7 @@ export function App() {
           settings={overlaySettings}
           games={games}
           monitors={monitors}
+          uiTheme={appSettings.uiTheme}
           activeSafetyTier={cockpit?.activeSafetyTier ?? 'Standard'}
           liveStatus={cockpit?.overlayStatus ?? 'Disabled'}
           onUpdate={handleUpdateOverlay}
@@ -462,6 +480,7 @@ export function App() {
           auditLogs={auditLogs}
           onUpdateSettings={handleUpdateSettings}
           onToggleTheme={handleToggleTheme}
+          onSelectUiTheme={handleSelectUiTheme}
           onBackupDatabase={handleBackupDatabase}
           onRefreshHealth={async () => setDbHealth(await achlysApi.getDatabaseHealth())}
           onResetConfiguration={handleResetConfiguration}

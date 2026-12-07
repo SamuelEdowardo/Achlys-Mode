@@ -31,6 +31,13 @@
     --status-danger-badge-fg: #FCA5A5;
     --status-danger-badge-bg: #2D1419;
 
+    --crest-bg: #080507;
+    --crest-rim: #E11D48;
+    --crest-horn: #E11D48;
+    --crest-blade-l: #FB7185;
+    --crest-blade-r: #F5EEF2;
+    --crest-core: #F43F5E;
+
     --radius-sm: 2px;
     --radius-md: 4px;
     --radius-lg: 6px;
@@ -40,7 +47,7 @@
   }
 
   :root[data-theme="light"] {
-    /* Pale Bone Sanctum (Light Mode Parity) */
+    /* Pale Bone Sanctum (Demon Light Polarity) */
     --bg-canvas: #F8F4F6;
     --bg-surface: #FFFFFF;
     --bg-surface-hover: #EFE8EC;
@@ -66,8 +73,183 @@
     --status-danger-badge-fg: #991B1B;
     --status-danger-badge-bg: #FDECEC;
 
+    --crest-bg: #14090F;
+    --crest-rim: #B01230;
+    --crest-horn: #C41838;
+    --crest-blade-l: #FB7185;
+    --crest-blade-r: #F8F4F6;
+    --crest-core: #F43F5E;
+
     color-scheme: light;
     accent-color: var(--accent-primary);
+  }
+
+  /* Theme 2: Futuristic (Precision Obsidian Cyan / Titanium) */
+  :root[data-skin="futuristic"] {
+    --bg-canvas: #0B0E14;
+    --bg-surface: #121720;
+    --bg-surface-hover: #19202C;
+    --bg-nav-active: #1D2736;
+    --border-subtle: #263040;
+    --border-control: #5E6D82;
+
+    --text-primary: #EDF2F7;
+    --text-secondary: #A3B1C6;
+    --text-muted: #8A9BB2;
+
+    --accent-primary: #22D3EE;
+    --accent-primary-hover: #38BDF8;
+    --accent-on-primary: #091118;
+    --accent-text: #38BDF8;
+
+    --status-danger-fg: #F87171;
+    --status-danger-badge-bg: #2C1519;
+
+    --crest-bg: #0B0E14;
+    --crest-rim: #22D3EE;
+    --crest-horn: #0284C7;
+    --crest-blade-l: #38BDF8;
+    --crest-blade-r: #EDF2F7;
+    --crest-core: #22D3EE;
+  }
+
+  :root[data-skin="futuristic"][data-theme="light"] {
+    --bg-canvas: #F1F5F9;
+    --bg-surface: #FFFFFF;
+    --bg-surface-hover: #E2E8F0;
+    --bg-nav-active: #DCE6F2;
+    --border-subtle: #CBD5E1;
+    --border-control: #64748B;
+
+    --text-primary: #0F172A;
+    --text-secondary: #475569;
+    --text-muted: #526073;
+
+    --accent-primary: #0369A1;
+    --accent-primary-hover: #075985;
+    --accent-on-primary: #FFFFFF;
+    --accent-text: #0369A1;
+
+    --crest-bg: #0B0E14;
+    --crest-rim: #0369A1;
+    --crest-horn: #0284C7;
+    --crest-blade-l: #38BDF8;
+    --crest-blade-r: #F1F5F9;
+    --crest-core: #22D3EE;
+  }
+
+  /* Theme 3: Ghost (Spectral Mist & Ectoplasm Frost) */
+  :root[data-skin="ghost"] {
+    --bg-canvas: #0B0F13;
+    --bg-surface: #12181E;
+    --bg-surface-hover: #1A232B;
+    --bg-nav-active: #202D38;
+    --border-subtle: #253340;
+    --border-control: #5F7384;
+
+    --text-primary: #EDF4F8;
+    --text-secondary: #B6C6D4;
+    --text-muted: #8FA4B6;
+
+    --accent-primary: #14B8A6;
+    --accent-primary-hover: #2DD4BF;
+    --accent-on-primary: #051614;
+    --accent-text: #5EEAD4;
+
+    --crest-bg: #0C1217;
+    --crest-rim: #5EEAD4;
+    --crest-horn: #14B8A6;
+    --crest-blade-l: #99F6E4;
+    --crest-blade-r: #EDF4F8;
+    --crest-core: #2DD4BF;
+  }
+
+  :root[data-skin="ghost"][data-theme="light"] {
+    --bg-canvas: #F2F6F9;
+    --bg-surface: #FFFFFF;
+    --bg-surface-hover: #E3ECF2;
+    --bg-nav-active: #D9E6EE;
+    --border-subtle: #C8D6E0;
+    --border-control: #637585;
+
+    --text-primary: #101920;
+    --text-secondary: #465765;
+    --text-muted: #536574;
+
+    --accent-primary: #0F766E;
+    --accent-primary-hover: #115E59;
+    --accent-on-primary: #FFFFFF;
+    --accent-text: #0F766E;
+
+    --crest-bg: #101920;
+    --crest-rim: #0F766E;
+    --crest-horn: #14B8A6;
+    --crest-blade-l: #5EEAD4;
+    --crest-blade-r: #EDF4F8;
+    --crest-core: #2DD4BF;
+  }
+
+  /* Theme 4: Sakura Pink (Velvet Berry Dark / Pastel Strawberry Blush Light) */
+  :root[data-skin="pink"] {
+    --bg-canvas: #190B14;
+    --bg-surface: #26121F;
+    --bg-surface-hover: #331829;
+    --bg-nav-active: #442038;
+    --border-subtle: #4B253D;
+    --border-control: #AA628B;
+
+    --text-primary: #FFF0F7;
+    --text-secondary: #E4BED4;
+    --text-muted: #CC9FB9;
+
+    --accent-primary: #EC4899;
+    --accent-primary-hover: #F472B6;
+    --accent-on-primary: #16060F;
+    --accent-text: #FF85C2;
+
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+
+    --crest-bg: #26101D;
+    --crest-rim: #F472B6;
+    --crest-horn: #EC4899;
+    --crest-blade-l: #FF85C2;
+    --crest-blade-r: #FFF0F7;
+    --crest-core: #F472B6;
+  }
+
+  :root[data-skin="pink"][data-theme="light"] {
+    --bg-canvas: #FFF1F6;
+    --bg-surface: #FFFFFF;
+    --bg-surface-hover: #FFE3EE;
+    --bg-nav-active: #FAD1E2;
+    --border-subtle: #F2C3D7;
+    --border-control: #9E4E75;
+
+    --text-primary: #26101B;
+    --text-secondary: #63374D;
+    --text-muted: #76455E;
+
+    --accent-primary: #C2185B;
+    --accent-primary-hover: #A6104C;
+    --accent-on-primary: #FFFFFF;
+    --accent-text: #A6104C;
+
+    --status-safe-badge-bg: #E6F6EF;
+    --status-warn-badge-bg: #FEF3C7;
+    --status-danger-badge-bg: #FDECEC;
+
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+
+    --crest-bg: #3B1228;
+    --crest-rim: #EC4899;
+    --crest-horn: #F472B6;
+    --crest-blade-l: #F9A8D4;
+    --crest-blade-r: #FFF1F6;
+    --crest-core: #EC4899;
   }
 
   html,
@@ -177,6 +359,34 @@
   background-position: 0 0, 0 0, 100% 100%, 100% 100%;
   background-size: 12px 1px, 1px 12px, 12px 1px, 1px 12px;
   background-repeat: no-repeat;
+}
+
+/* Spectral Ghost swaps jagged chamfer cutouts for frosty hairline inner framing; Pink uses soft rose bevels. */
+:root[data-skin="ghost"] .telemetry-frame,
+:root[data-skin="ghost"] .btn-primary,
+:root[data-skin="ghost"] .chamfer-badge {
+  clip-path: none;
+  border-radius: var(--radius-md);
+}
+
+:root[data-skin="ghost"] .telemetry-frame {
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+:root[data-skin="pink"] .telemetry-frame,
+:root[data-skin="pink"] .chamfer-badge {
+  clip-path: none;
+  border-radius: var(--radius-md);
+}
+
+:root[data-skin="pink"] .btn-primary {
+  clip-path: none;
+  border-radius: 8px;
+}
+
+:root[data-skin="pink"] .surface-panel {
+  background-image: none;
+  border-radius: var(--radius-md);
 }
 
 .telemetry-frame {

@@ -1,4 +1,5 @@
 export type SafetyTier = 'Competitive' | 'Standard' | 'Unknown';
+export type UiThemePreset = 'demon' | 'futuristic' | 'ghost' | 'pink';
 export type PerformanceProfile = 'Eco' | 'Balanced' | 'Performance';
 export type GamingModeState =
   | 'Inactive'
@@ -100,6 +101,7 @@ export interface ExecutableInspection {
 
 export interface AppSettings {
   theme: 'dark' | 'light';
+  uiTheme: UiThemePreset;
   launchOnStartup: boolean;
   defaultPerformanceProfile: PerformanceProfile;
   defaultActivationMode: ActivationMode;
@@ -244,6 +246,7 @@ export interface OverlayWindowPayload {
   activeGameName: string | null;
   foregroundAppName: string | null;
   safetyTier: SafetyTier;
+  uiTheme: UiThemePreset;
 }
 
 export interface CockpitStatusPayload {

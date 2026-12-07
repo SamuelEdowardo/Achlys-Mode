@@ -6,13 +6,22 @@ import type {
   OverlaySettings,
   OverlayStatus,
   SafetyTier,
+  UiThemePreset,
   UpdateGameProfileInput,
 } from '../types/achlys';
+
+const HUD_ACCENT_BY_SKIN: Record<UiThemePreset, string> = {
+  demon: '#FB7185',
+  futuristic: '#38BDF8',
+  ghost: '#5EEAD4',
+  pink: '#F9A8D4',
+};
 
 interface OverlaySettingsViewProps {
   settings: OverlaySettings;
   games: GameEntry[];
   monitors: MonitorDescriptor[];
+  uiTheme: UiThemePreset;
   activeSafetyTier: SafetyTier;
   liveStatus: OverlayStatus;
   onUpdate: (next: OverlaySettings) => Promise<void>;
@@ -33,6 +42,7 @@ export function OverlaySettingsView({
   settings,
   games,
   monitors,
+  uiTheme,
   activeSafetyTier,
   liveStatus,
   onUpdate,
@@ -291,7 +301,10 @@ export function OverlaySettingsView({
                 textShadow: PREVIEW_TEXT_SHADOW,
               }}
             >
-              <span className="text-[10px] font-semibold tracking-wider" style={{ color: '#FB7185' }}>
+              <span
+                className="text-[10px] font-semibold tracking-wider"
+                style={{ color: HUD_ACCENT_BY_SKIN[uiTheme] ?? '#FB7185' }}
+              >
                 ACHLYS OVERLAY ({settings.globalEnabled ? 'ENABLED' : 'OFF'})
               </span>
               <div

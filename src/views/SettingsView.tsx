@@ -8,7 +8,40 @@ import type {
   DatabaseHealthReport,
   PerformanceProfile,
   SafetyPolicySummary,
+  UiThemePreset,
 } from '../types/achlys';
+
+const THEME_OPTIONS: {
+  id: UiThemePreset;
+  name: string;
+  desc: string;
+  swatches: [string, string, string];
+}[] = [
+  {
+    id: 'demon',
+    name: 'Abyssal Demon',
+    desc: 'Obsidian void surfaces with crimson ember accents.',
+    swatches: ['#090608', '#130D11', '#C41838'],
+  },
+  {
+    id: 'futuristic',
+    name: 'Futuristic',
+    desc: 'Aerospace slate telemetry with precision cyber cyan.',
+    swatches: ['#0B0E14', '#121720', '#22D3EE'],
+  },
+  {
+    id: 'ghost',
+    name: 'Ghost',
+    desc: 'Spectral fog slate paired with icy frost highlights.',
+    swatches: ['#0B0F13', '#12181E', '#5EEAD4'],
+  },
+  {
+    id: 'pink',
+    name: 'Sakura Pink',
+    desc: 'Soft pastel rose blush and berry-pink accents.',
+    swatches: ['#FFF1F6', '#FAD1E2', '#C2185B'],
+  },
+];
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -17,6 +50,7 @@ interface SettingsViewProps {
   auditLogs: AuditLogEntry[];
   onUpdateSettings: (next: AppSettings) => Promise<void>;
   onToggleTheme: () => void;
+  onSelectUiTheme: (skin: UiThemePreset) => void;
   onBackupDatabase: () => Promise<string>;
   onRefreshHealth: () => Promise<void>;
   onResetConfiguration: () => Promise<void>;
@@ -29,6 +63,7 @@ export function SettingsView({
   auditLogs,
   onUpdateSettings,
   onToggleTheme,
+  onSelectUiTheme,
   onBackupDatabase,
   onRefreshHealth,
   onResetConfiguration,
@@ -179,11 +214,51 @@ export function SettingsView({
             Appearance &amp; Sampling
           </h2>
 
+          <div className="flex flex-col gap-2">
+            <span className="text-sm font-medium">UI Visual Theme</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" role="group" aria-label="UI Visual Theme presets">
+              {THEME_OPTIONS.map((item) => {
+                const selected = settings.uiTheme === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onSelectUiTheme(item.id)}
+                    className="p-3 border text-left flex flex-col gap-1.5"
+                    style={{
+                      borderRadius: 'var(--radius-sm)',
+                      borderColor: selected ? 'var(--accent-text)' : 'var(--border-control)',
+                      backgroundColor: selected ? 'var(--bg-nav-active)' : 'var(--bg-canvas)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="text-sm font-semibold">{item.name}</span>
+                      <span className="inline-flex items-center gap-1" aria-hidden="true">
+                        {item.swatches.map((hex) => (
+                          <span
+                            key={hex}
+                            className="w-3 h-3 rounded-xs border"
+                            style={{ backgroundColor: hex, borderColor: 'var(--border-subtle)' }}
+                          />
+                        ))}
+                      </span>
+                    </div>
+                    <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      {item.desc}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="flex items-center justify-between gap-3">
             <div className="flex flex-col gap-0.5">
-              <span className="text-sm font-medium">Color Theme</span>
+              <span className="text-sm font-medium">Color Polarity (Light / Dark)</span>
               <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Current theme: {settings.theme === 'dark' ? 'Dark Mode' : 'Light Mode'}
+                Current mode: {settings.theme === 'dark' ? 'Dark Mode' : 'Light Mode'}
               </span>
             </div>
             <button type="button" onClick={onToggleTheme} className="btn-secondary min-h-[44px]">

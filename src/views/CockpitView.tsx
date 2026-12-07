@@ -149,6 +149,13 @@ export function CockpitView({
 
   const metrics = status?.latestMetrics;
   const elapsed = formatElapsed(status?.sessionStartedAt ?? null, nowMs);
+  const cockpitKickerBySkin: Record<string, string> = {
+    demon: 'ABYSS // SESSION CORE',
+    futuristic: 'CYBER // SESSION CORE',
+    ghost: 'GHOST // SESSION CORE',
+    pink: 'SAKURA // SESSION CORE',
+  };
+  const cockpitKicker = cockpitKickerBySkin[appSettings.uiTheme] ?? 'ABYSS // SESSION CORE';
   const cpuText =
     metrics?.cpuUsagePct !== null && metrics?.cpuUsagePct !== undefined
       ? `${metrics.cpuUsagePct.toFixed(1)}%`
@@ -170,7 +177,7 @@ export function CockpitView({
     <>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
-          <span className="telemetry-kicker block">ABYSS // SESSION CORE</span>
+          <span className="telemetry-kicker block">{cockpitKicker}</span>
           <h1
             className="m-0 font-semibold"
             style={{ fontSize: 'clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem)' }}
