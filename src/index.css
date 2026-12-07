@@ -189,66 +189,68 @@
     --crest-core: #2DD4BF;
   }
 
-  /* Theme 4: Sakura Pink (Velvet Berry Dark / Pastel Strawberry Blush Light) */
+  /* Theme 4: Sakura Pink (Velvet Berry Dark / Muted Dusty Rose Light) */
   :root[data-skin="pink"] {
-    --bg-canvas: #190B14;
-    --bg-surface: #26121F;
-    --bg-surface-hover: #331829;
-    --bg-nav-active: #442038;
-    --border-subtle: #4B253D;
-    --border-control: #AA628B;
+    --bg-canvas: #160B12;
+    --bg-surface: #21111B;
+    --bg-surface-hover: #2E1826;
+    --bg-nav-active: #3F2134;
+    --border-subtle: #4A273D;
+    --border-control: #A66088;
 
-    --text-primary: #FFF0F7;
-    --text-secondary: #E4BED4;
-    --text-muted: #CC9FB9;
+    --text-primary: #F5DCE8;
+    --text-secondary: #DFB5CA;
+    --text-muted: #C796B0;
 
     --accent-primary: #EC4899;
     --accent-primary-hover: #F472B6;
-    --accent-on-primary: #16060F;
+    --accent-on-primary: #14070E;
     --accent-text: #FF85C2;
 
     --radius-sm: 6px;
     --radius-md: 10px;
     --radius-lg: 14px;
 
-    --crest-bg: #26101D;
+    --crest-bg: #24101C;
     --crest-rim: #F472B6;
     --crest-horn: #EC4899;
     --crest-blade-l: #FF85C2;
-    --crest-blade-r: #FFF0F7;
+    --crest-blade-r: #F5DCE8;
     --crest-core: #F472B6;
   }
 
   :root[data-skin="pink"][data-theme="light"] {
-    --bg-canvas: #FFF1F6;
-    --bg-surface: #FFFFFF;
-    --bg-surface-hover: #FFE3EE;
-    --bg-nav-active: #FAD1E2;
-    --border-subtle: #F2C3D7;
-    --border-control: #9E4E75;
+    --bg-canvas: #EBD3DF;
+    --bg-surface: #F3E2EB;
+    --bg-surface-hover: #E5C8D7;
+    --bg-nav-active: #DDBBD0;
+    --border-subtle: #C9A4B8;
+    --border-control: #7A4360;
 
-    --text-primary: #26101B;
-    --text-secondary: #63374D;
-    --text-muted: #76455E;
+    --text-primary: #240E1A;
+    --text-secondary: #532C41;
+    --text-muted: #5D3249;
 
-    --accent-primary: #C2185B;
-    --accent-primary-hover: #A6104C;
-    --accent-on-primary: #FFFFFF;
-    --accent-text: #A6104C;
+    --accent-primary: #A61452;
+    --accent-primary-hover: #8E0F44;
+    --accent-on-primary: #FDF2F7;
+    --accent-text: #8E0F44;
 
-    --status-safe-badge-bg: #E6F6EF;
-    --status-warn-badge-bg: #FEF3C7;
-    --status-danger-badge-bg: #FDECEC;
+    --status-safe-fg: #065F46;
+    --status-safe-badge-fg: #065F46;
+    --status-safe-badge-bg: #DCEFE6;
+    --status-warn-badge-bg: #F6E6BE;
+    --status-danger-badge-bg: #F7D8DF;
 
     --radius-sm: 6px;
     --radius-md: 10px;
     --radius-lg: 14px;
 
-    --crest-bg: #3B1228;
+    --crest-bg: #361327;
     --crest-rim: #EC4899;
     --crest-horn: #F472B6;
     --crest-blade-l: #F9A8D4;
-    --crest-blade-r: #FFF1F6;
+    --crest-blade-r: #F5DCE8;
     --crest-core: #EC4899;
   }
 

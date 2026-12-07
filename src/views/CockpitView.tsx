@@ -174,6 +174,16 @@ export function CockpitView({
     metrics?.gpuUsagePct !== null && metrics?.gpuUsagePct !== undefined
       ? `${metrics.gpuUsagePct.toFixed(1)}%`
       : 'Sensor unavailable';
+  const hasFps = metrics?.fps !== null && metrics?.fps !== undefined;
+  const fpsText = hasFps ? `${metrics.fps!.toFixed(0)} FPS` : 'Sensor unavailable';
+  const frameTimeText =
+    hasFps && metrics!.fps! >= 1
+      ? `${(1000 / metrics!.fps!).toFixed(1)} ms frame time`
+      : hasFps
+        ? 'Idle desktop (0 presents/s)'
+        : metrics?.desktopRuntimeAvailable === false
+          ? 'Requires desktop runtime'
+          : 'Warming up DXGI capture';
 
   return (
     <>
@@ -555,7 +565,7 @@ export function CockpitView({
           )}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <div className="surface-panel p-4 flex flex-col gap-2 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
@@ -656,6 +666,39 @@ export function CockpitView({
                 className="telemetry-meter-fill"
                 style={{ width: `${Math.max(0, Math.min(100, metrics?.gpuUsagePct ?? 0))}%` }}
               />
+            </div>
+          </div>
+
+          <div className="surface-panel p-4 flex flex-col gap-2 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                Live FPS
+              </span>
+              <span className="telemetry-kicker">CH-04</span>
+            </div>
+            <div className="flex items-baseline gap-2 flex-wrap">
+              <span
+                className={`font-semibold tabular-metric ${
+                  hasFps ? 'text-2xl font-mono-data' : 'text-sm'
+                }`}
+              >
+                {fpsText}
+              </span>
+              <span className="text-xs font-mono-data" style={{ color: 'var(--text-muted)' }}>
+                {frameTimeText}
+              </span>
+            </div>
+            <div className="mt-auto flex items-center justify-between gap-2 pt-1">
+              <span className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                {metrics?.fpsSource ?? 'DXGI Display Capture'}
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('monitor')}
+                className="btn-secondary min-h-[30px] px-2.5 py-1 text-[11px] shrink-0"
+              >
+                FPS Graph
+              </button>
             </div>
           </div>
         </div>

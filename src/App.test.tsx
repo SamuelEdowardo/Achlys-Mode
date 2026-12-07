@@ -288,15 +288,28 @@ describe('Achlys Mode Phase 2 UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pink' }));
     await waitFor(() => {
       expect(document.documentElement.dataset.skin).toBe('pink');
-      expect(document.documentElement.dataset.theme).toBe('light');
+      expect(document.documentElement.dataset.theme).toBe('dark');
     });
 
-    // Light/Dark toggle still switches Pink into Velvet Rose Dark cleanly.
-    const toggleBtn = screen.getAllByRole('button', { name: /Switch to Dark/i })[0];
+    // Pink also supports toggling cleanly into Muted Dusty Rose Light.
+    const toggleBtn = screen.getAllByRole('button', { name: /Switch to Light/i })[0];
     fireEvent.click(toggleBtn);
     await waitFor(() => {
       expect(document.documentElement.dataset.skin).toBe('pink');
-      expect(document.documentElement.dataset.theme).toBe('dark');
+      expect(document.documentElement.dataset.theme).toBe('light');
+    });
+  });
+
+  it('displays Live FPS telemetry readiness card on Cockpit and FPS graph section on Monitor', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Live FPS')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'FPS Graph' })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'FPS Graph' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Frame rate telemetry \(Live FPS\)/i })).toBeTruthy();
     });
   });
 

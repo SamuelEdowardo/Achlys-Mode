@@ -247,7 +247,7 @@ export function OverlaySettingsView({
                   ['showGpu', 'GPU Usage'],
                   ['showVram', 'VRAM Allocation'],
                   ['showTemp', 'Temperature'],
-                  ['showFps', 'FPS (P2)'],
+                  ['showFps', 'Live FPS'],
                 ] as const
               ).map(([field, label]) => (
                 <label
@@ -317,7 +317,7 @@ export function OverlaySettingsView({
                 {settings.showGpu && <span>GPU N/A</span>}
                 {settings.showVram && <span>VRAM N/A</span>}
                 {settings.showTemp && <span>TMP N/A</span>}
-                {settings.showFps && <span>FPS Not captured</span>}
+                {settings.showFps && <span>FPS --</span>}
               </div>
             </div>
           </div>

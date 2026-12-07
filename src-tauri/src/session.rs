@@ -231,6 +231,7 @@ mod tests {
             cpu_temp_c: Some(61.0),
             gpu_temp_c: None,
             fps: None,
+            fps_source: None,
             sensor_notes: Vec::new(),
         };
         mgr.record_sample(&sample);

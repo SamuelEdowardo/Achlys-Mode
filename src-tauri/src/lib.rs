@@ -292,7 +292,7 @@ fn build_overlay_payload(state: &AppState) -> Result<OverlayWindowPayload, Strin
         runtime.session.state,
     );
     let app_settings = state.db.get_app_settings().map_err(|e| e.to_string())?;
-    let metrics = state.monitor.latest_or_sample();
+    let metrics = state.monitor.latest_or_refresh(850);
 
     Ok(OverlayWindowPayload {
         status,

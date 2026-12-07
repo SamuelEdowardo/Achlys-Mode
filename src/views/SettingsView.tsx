@@ -38,8 +38,8 @@ const THEME_OPTIONS: {
   {
     id: 'pink',
     name: 'Sakura Pink',
-    desc: 'Soft pastel rose blush and berry-pink accents.',
-    swatches: ['#FFF1F6', '#FAD1E2', '#C2185B'],
+    desc: 'Velvet berry dark surfaces with gentle rose highlights (easy on the eyes).',
+    swatches: ['#160B12', '#21111B', '#EC4899'],
   },
 ];
 

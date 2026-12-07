@@ -62,7 +62,7 @@ const FALLBACK_OVERLAY: OverlaySettings = {
   showGpu: true,
   showVram: false,
   showTemp: false,
-  showFps: false,
+  showFps: true,
   monitorIndex: 0,
   hudScale: 'compact',
 };
@@ -234,11 +234,11 @@ export function App() {
   }
 
   function handleSelectUiTheme(nextSkin: UiThemePreset) {
-    const defaultPolarity: 'dark' | 'light' = nextSkin === 'pink' ? 'light' : 'dark';
+    // Keep eye-friendly dark polarity by default across every theme, including Pink.
     void handleUpdateSettings({
       ...appSettings,
       uiTheme: nextSkin,
-      theme: defaultPolarity,
+      theme: 'dark',
     });
   }
 

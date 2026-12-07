@@ -73,7 +73,7 @@ function defaultPreviewStore(): PreviewStore {
       showGpu: true,
       showVram: false,
       showTemp: false,
-      showFps: false,
+      showFps: true,
       monitorIndex: 0,
       hudScale: 'compact',
     },
@@ -198,10 +198,11 @@ function unavailableMetricsSample(): SystemMetricsSample {
     cpuTempC: null,
     gpuTempC: null,
     fps: null,
+    fpsSource: null,
     desktopRuntimeAvailable: false,
     sensorNotes: [
       'Running in browser preview: Windows hardware telemetry requires the Tauri desktop runtime.',
-      'FPS telemetry requires a compatible capture source and is never estimated.',
+      'Live DXGI display FPS telemetry runs inside the Tauri Windows desktop runtime.',
     ],
   };
 }
@@ -615,7 +616,7 @@ export const achlysApi = {
     const store = readPreviewStore();
     return {
       dbPath: '%LOCALAPPDATA%\\AchlysMode\\data\\achlys.db',
-      schemaVersion: 5,
+      schemaVersion: 6,
       dbSizeBytes: 36864,
       integrityOk: true,
       integrityMessage: 'Settings-only preview store (SQLite runs in Tauri desktop backend)',
@@ -635,7 +636,7 @@ export const achlysApi = {
     writePreviewStore(store);
     return {
       dbPath: '%LOCALAPPDATA%\\AchlysMode\\data\\achlys.db',
-      schemaVersion: 5,
+      schemaVersion: 6,
       dbSizeBytes: 28672,
       integrityOk: true,
       integrityMessage: 'Settings-only preview store compacted cleanly',

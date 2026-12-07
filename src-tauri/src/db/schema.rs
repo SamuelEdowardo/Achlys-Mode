@@ -1,4 +1,4 @@
-pub const CURRENT_SCHEMA_VERSION: u32 = 5;
+pub const CURRENT_SCHEMA_VERSION: u32 = 6;
 
 pub const SCHEMA_V1_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS overlay_settings (
     show_gpu INTEGER NOT NULL DEFAULT 1,
     show_vram INTEGER NOT NULL DEFAULT 0,
     show_temp INTEGER NOT NULL DEFAULT 0,
-    show_fps INTEGER NOT NULL DEFAULT 0,
+    show_fps INTEGER NOT NULL DEFAULT 1,
     monitor_index INTEGER NOT NULL DEFAULT 0,
     hud_scale TEXT NOT NULL DEFAULT 'compact',
     updated_at TEXT NOT NULL

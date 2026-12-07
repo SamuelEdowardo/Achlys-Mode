@@ -328,6 +328,7 @@ pub struct SystemMetricsSample {
     pub cpu_temp_c: Option<f32>,
     pub gpu_temp_c: Option<f32>,
     pub fps: Option<f32>,
+    pub fps_source: Option<String>,
     pub sensor_notes: Vec<String>,
 }
 

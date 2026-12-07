@@ -9,22 +9,32 @@ interface PerformanceMonitorViewProps {
   loading: boolean;
 }
 
+function buildScaledPolylinePoints(
+  values: (number | null | undefined)[],
+  width: number,
+  height: number,
+  maxValue: number
+): string {
+  const valid = values.filter((v): v is number => v !== null && v !== undefined);
+  if (valid.length < 2) return '';
+  const scale = maxValue > 0 ? maxValue : 100;
+  const stepX = width / Math.max(values.length - 1, 1);
+  return values
+    .map((val, idx) => {
+      const clamped = Math.max(0, Math.min(scale, val ?? 0));
+      const x = (idx * stepX).toFixed(1);
+      const y = (height - (clamped / scale) * (height - 16) - 8).toFixed(1);
+      return `${x},${y}`;
+    })
+    .join(' ');
+}
+
 function buildPolylinePoints(
   values: (number | null)[],
   width: number,
   height: number
 ): string {
-  const valid = values.filter((v): v is number => v !== null);
-  if (valid.length < 2) return '';
-  const stepX = width / Math.max(values.length - 1, 1);
-  return values
-    .map((val, idx) => {
-      const clamped = Math.max(0, Math.min(100, val ?? 0));
-      const x = (idx * stepX).toFixed(1);
-      const y = (height - (clamped / 100) * (height - 16) - 8).toFixed(1);
-      return `${x},${y}`;
-    })
-    .join(' ');
+  return buildScaledPolylinePoints(values, width, height, 100);
 }
 
 function formatDuration(totalSeconds: number): string {
@@ -77,6 +87,23 @@ export function PerformanceMonitorView({
         120
       )
     : '';
+
+  const fpsValid = history
+    .map((sample) => sample.fps)
+    .filter((v): v is number => v !== null && v !== undefined);
+  const maxFpsScale = Math.max(60, Math.ceil((fpsValid.length > 0 ? Math.max(...fpsValid) : 60) / 30) * 30);
+  const hasFpsSeries = fpsValid.length >= 2;
+  const fpsLine = hasFpsSeries
+    ? buildScaledPolylinePoints(
+        history.map((h) => h.fps),
+        600,
+        120,
+        maxFpsScale
+      )
+    : '';
+  const avgFps =
+    fpsValid.length > 0 ? fpsValid.reduce((acc, v) => acc + v, 0) / fpsValid.length : null;
+  const peakFps = fpsValid.length > 0 ? Math.max(...fpsValid) : null;
 
   const filteredSessions = sessions.filter((s) =>
     selectedGameFilter === 'ALL' ? true : s.gameName === selectedGameFilter
@@ -253,13 +280,54 @@ export function PerformanceMonitorView({
           )}
         </section>
 
-        <section aria-labelledby="fps-heading" className="surface-panel p-4 flex flex-col gap-2">
-          <h2 id="fps-heading" className="m-0 text-sm font-semibold">
-            Frame rate telemetry
-          </h2>
-          <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            FPS telemetry unavailable: compatible capture not active (values are never estimated).
-          </p>
+        <section aria-labelledby="fps-heading" className="surface-panel p-4 flex flex-col gap-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id="fps-heading" className="m-0 text-sm font-semibold">
+              Frame rate telemetry (Live FPS)
+            </h2>
+            {latest?.fps !== null && latest?.fps !== undefined && (
+              <span className="font-mono-data text-sm font-semibold" style={{ color: 'var(--accent-text)' }}>
+                {latest.fps.toFixed(0)} FPS
+              </span>
+            )}
+          </div>
+
+          {latest?.fps !== null && latest?.fps !== undefined ? (
+            <div className="flex flex-col gap-2">
+              <div className="font-mono-data text-xs flex flex-wrap gap-4" style={{ color: 'var(--text-secondary)' }}>
+                <span>
+                  Frame Time: {latest.fps >= 1 ? `${(1000 / latest.fps).toFixed(1)} ms` : 'Idle (0 presents/s)'}
+                </span>
+                {avgFps !== null && <span>Avg: {avgFps.toFixed(0)} FPS</span>}
+                {peakFps !== null && <span>Peak: {peakFps.toFixed(0)} FPS</span>}
+              </div>
+              {hasFpsSeries && (
+                <svg
+                  role="img"
+                  aria-label="Live FPS telemetry chart"
+                  viewBox="0 0 600 120"
+                  className="w-full h-28 border"
+                  style={{
+                    borderRadius: 'var(--radius-sm)',
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-canvas)',
+                  }}
+                >
+                  <line x1="0" y1="60" x2="600" y2="60" stroke="var(--border-subtle)" strokeWidth="1" />
+                  <polyline fill="none" stroke="var(--status-safe-fg)" strokeWidth="2" points={fpsLine} />
+                </svg>
+              )}
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Source: {latest.fpsSource ?? 'DXGI Display Output'} (zero DLL injection; measures active desktop and borderless game frames).
+              </span>
+            </div>
+          ) : (
+            <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {latest?.desktopRuntimeAvailable === false
+                ? 'DXGI Display FPS measurement runs inside the Windows desktop runtime (values are never estimated).'
+                : 'Waiting for DXGI Display Output frame samples or desktop session (exclusive fullscreen pauses capture).'}
+            </p>
+          )}
         </section>
       </div>
 

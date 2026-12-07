@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use sysinfo::{Components, CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
@@ -7,12 +9,16 @@ use sysinfo::{Components, CpuRefreshKind, MemoryRefreshKind, RefreshKind, System
 use crate::models::SystemMetricsSample;
 
 const MAX_RING_BUFFER_SAMPLES: usize = 120;
+const FPS_WINDOW_MS: u64 = 1500;
+const FPS_WARMUP_MS: u64 = 500;
+const FPS_IDLE_TIMEOUT_MS: i64 = 15_000;
 
 struct MonitorInner {
     system: System,
     components: Components,
     pdh_gpu: PdhGpuSampler,
     nvml_probe: NvmlTempProbe,
+    fps_sampler: DxgiFpsSampler,
     history: VecDeque<SystemMetricsSample>,
 }
 
@@ -33,6 +39,7 @@ impl PerformanceMonitoringEngine {
         let components = Components::new();
         let pdh_gpu = PdhGpuSampler::new();
         let nvml_probe = NvmlTempProbe::new();
+        let fps_sampler = DxgiFpsSampler::new();
 
         Self {
             inner: Mutex::new(MonitorInner {
@@ -40,6 +47,7 @@ impl PerformanceMonitoringEngine {
                 components,
                 pdh_gpu,
                 nvml_probe,
+                fps_sampler,
                 history: VecDeque::with_capacity(MAX_RING_BUFFER_SAMPLES),
             }),
         }
@@ -69,6 +77,7 @@ impl PerformanceMonitoringEngine {
         }
         let (vram_used_bytes, vram_total_bytes) = query_dxgi_vram();
         let gpu_usage_pct = guard.pdh_gpu.sample_3d_utilization();
+        let (fps, fps_source, fps_note) = guard.fps_sampler.sample_fps();
 
         let mut sensor_notes = Vec::new();
         if gpu_usage_pct.is_none() {
@@ -80,9 +89,9 @@ impl PerformanceMonitoringEngine {
         if cpu_temp_c.is_none() && gpu_temp_c.is_none() {
             sensor_notes.push("Temperature sensors are not exposed by Windows without vendor drivers.".to_string());
         }
-        sensor_notes.push(
-            "FPS telemetry requires a compatible capture source and is never estimated.".to_string(),
-        );
+        if let Some(note) = fps_note {
+            sensor_notes.push(note);
+        }
 
         let sample = SystemMetricsSample {
             timestamp_ms: Utc::now().timestamp_millis(),
@@ -95,7 +104,8 @@ impl PerformanceMonitoringEngine {
             vram_total_bytes,
             cpu_temp_c,
             gpu_temp_c,
-            fps: None,
+            fps,
+            fps_source,
             sensor_notes,
         };
 
@@ -111,6 +121,17 @@ impl PerformanceMonitoringEngine {
         if let Ok(guard) = self.inner.lock() {
             if let Some(last) = guard.history.back() {
                 return last.clone();
+            }
+        }
+        self.sample_now()
+    }
+
+    pub fn latest_or_refresh(&self, max_age_ms: i64) -> SystemMetricsSample {
+        if let Ok(guard) = self.inner.lock() {
+            if let Some(last) = guard.history.back() {
+                if Utc::now().timestamp_millis() - last.timestamp_ms < max_age_ms {
+                    return last.clone();
+                }
             }
         }
         self.sample_now()
@@ -142,7 +163,315 @@ impl PerformanceMonitoringEngine {
             cpu_temp_c: None,
             gpu_temp_c: None,
             fps: None,
+            fps_source: None,
             sensor_notes: vec![note.to_string()],
+        }
+    }
+}
+
+pub(crate) fn compute_fps_from_events(
+    capture_active: bool,
+    activated_at: Option<Instant>,
+    events: &VecDeque<(Instant, u32)>,
+    now: Instant,
+) -> Option<f32> {
+    if !capture_active {
+        return None;
+    }
+    let started = activated_at?;
+    let elapsed = now.saturating_duration_since(started);
+    if elapsed < Duration::from_millis(FPS_WARMUP_MS) {
+        return None;
+    }
+
+    let window = Duration::from_millis(FPS_WINDOW_MS);
+    let effective_secs = elapsed.min(window).as_secs_f64();
+    if effective_secs <= 0.0 {
+        return None;
+    }
+
+    let cutoff = now.checked_sub(window).unwrap_or(started);
+    let total_frames: u64 = events
+        .iter()
+        .filter(|(ts, _)| *ts >= cutoff)
+        .map(|(_, frames)| *frames as u64)
+        .sum();
+
+    Some(((total_frames as f64 / effective_secs) as f32).clamp(0.0, 1000.0))
+}
+
+struct DxgiFpsState {
+    capture_active: bool,
+    activated_at: Option<Instant>,
+    events: VecDeque<(Instant, u32)>,
+    source_note: Option<String>,
+}
+
+struct DxgiFpsShared {
+    last_requested_ms: AtomicI64,
+    shutdown: AtomicBool,
+    state: Mutex<DxgiFpsState>,
+}
+
+struct DxgiFpsSampler {
+    shared: Arc<DxgiFpsShared>,
+    started: bool,
+}
+
+impl DxgiFpsSampler {
+    fn new() -> Self {
+        Self {
+            shared: Arc::new(DxgiFpsShared {
+                last_requested_ms: AtomicI64::new(0),
+                shutdown: AtomicBool::new(false),
+                state: Mutex::new(DxgiFpsState {
+                    capture_active: false,
+                    activated_at: None,
+                    events: VecDeque::with_capacity(256),
+                    source_note: None,
+                }),
+            }),
+            started: false,
+        }
+    }
+
+    fn sample_fps(&mut self) -> (Option<f32>, Option<String>, Option<String>) {
+        self.shared
+            .last_requested_ms
+            .store(Utc::now().timestamp_millis(), Ordering::Relaxed);
+
+        #[cfg(windows)]
+        if !self.started {
+            self.started = true;
+            let shared = Arc::clone(&self.shared);
+            let _ = std::thread::Builder::new()
+                .name("achlys-dxgi-fps".to_string())
+                .spawn(move || run_dxgi_fps_loop(shared));
+        }
+
+        let Ok(mut state) = self.shared.state.lock() else {
+            return (
+                None,
+                None,
+                Some("FPS sampler lock unavailable.".to_string()),
+            );
+        };
+
+        let now = Instant::now();
+        let cutoff = now
+            .checked_sub(Duration::from_millis(FPS_WINDOW_MS))
+            .unwrap_or(now);
+        while state.events.front().is_some_and(|(ts, _)| *ts < cutoff) {
+            state.events.pop_front();
+        }
+
+        let fps = compute_fps_from_events(state.capture_active, state.activated_at, &state.events, now);
+        if let Some(value) = fps {
+            return (
+                Some(value),
+                Some("DXGI Display Output".to_string()),
+                None,
+            );
+        }
+
+        let note = state.source_note.clone().or_else(|| {
+            Some("DXGI display frame counter warming up; values are never estimated.".to_string())
+        });
+        (None, None, note)
+    }
+}
+
+impl Drop for DxgiFpsSampler {
+    fn drop(&mut self) {
+        self.shared.shutdown.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(windows)]
+fn open_dxgi_duplication(
+) -> Result<windows::Win32::Graphics::Dxgi::IDXGIOutputDuplication, String> {
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
+    use windows::Win32::Graphics::Direct3D11::{
+        D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_FLAG, D3D11_SDK_VERSION,
+    };
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1, IDXGIOutput1,
+        DXGI_ADAPTER_FLAG_SOFTWARE,
+    };
+
+    let factory: IDXGIFactory1 =
+        unsafe { CreateDXGIFactory1() }.map_err(|_| "DXGI factory unavailable".to_string())?;
+
+    let mut last_err = String::from(
+        "Desktop DXGI display output capture unavailable (exclusive fullscreen, lock screen, or headless session).",
+    );
+
+    for adapter_idx in 0..8 {
+        let Ok(adapter1) = (unsafe { factory.EnumAdapters1(adapter_idx) }) else {
+            break;
+        };
+        let Ok(desc) = (unsafe { adapter1.GetDesc1() }) else {
+            continue;
+        };
+        if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 {
+            continue;
+        }
+        let Ok(adapter) = adapter1.cast::<IDXGIAdapter>() else {
+            continue;
+        };
+
+        for output_idx in 0..8 {
+            let Ok(output) = (unsafe { adapter1.EnumOutputs(output_idx) }) else {
+                break;
+            };
+            let Ok(out_desc) = (unsafe { output.GetDesc() }) else {
+                continue;
+            };
+            if !out_desc.AttachedToDesktop.as_bool() {
+                continue;
+            }
+            let Ok(output1) = output.cast::<IDXGIOutput1>() else {
+                continue;
+            };
+
+            let mut d3d_device: Option<ID3D11Device> = None;
+            let dev_res = unsafe {
+                D3D11CreateDevice(
+                    &adapter,
+                    D3D_DRIVER_TYPE_UNKNOWN,
+                    None,
+                    D3D11_CREATE_DEVICE_FLAG(0),
+                    None,
+                    D3D11_SDK_VERSION,
+                    Some(&mut d3d_device),
+                    None,
+                    None,
+                )
+            };
+            if let Err(err) = dev_res {
+                last_err = format!("D3D11CreateDevice failed (0x{:08x})", err.code().0 as u32);
+                continue;
+            }
+            let Some(device) = d3d_device else {
+                continue;
+            };
+
+            match unsafe { output1.DuplicateOutput(&device) } {
+                Ok(dupl) => {
+                    tracing::info!("DXGI Output Duplication FPS monitor attached cleanly");
+                    return Ok(dupl);
+                }
+                Err(err) => {
+                    last_err = format!(
+                        "DXGI DuplicateOutput unavailable (0x{:08x}; exclusive fullscreen or lock screen)",
+                        err.code().0 as u32
+                    );
+                }
+            }
+        }
+    }
+
+    Err(last_err)
+}
+
+#[cfg(windows)]
+fn run_dxgi_fps_loop(shared: Arc<DxgiFpsShared>) {
+    use windows::Win32::Graphics::Dxgi::{
+        IDXGIOutputDuplication, IDXGIResource, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+    };
+
+    let mut dupl: Option<IDXGIOutputDuplication> = None;
+
+    while !shared.shutdown.load(Ordering::Acquire) {
+        let now_ms = Utc::now().timestamp_millis();
+        let last_req = shared.last_requested_ms.load(Ordering::Relaxed);
+        if now_ms - last_req > FPS_IDLE_TIMEOUT_MS {
+            if dupl.take().is_some() {
+                if let Ok(mut st) = shared.state.lock() {
+                    st.capture_active = false;
+                    st.activated_at = None;
+                    st.events.clear();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(350));
+            continue;
+        }
+
+        if dupl.is_none() {
+            match open_dxgi_duplication() {
+                Ok(d) => {
+                    dupl = Some(d);
+                    if let Ok(mut st) = shared.state.lock() {
+                        st.capture_active = true;
+                        st.activated_at = Some(Instant::now());
+                        st.events.clear();
+                        st.source_note = None;
+                    }
+                }
+                Err(msg) => {
+                    if let Ok(mut st) = shared.state.lock() {
+                        st.capture_active = false;
+                        st.activated_at = None;
+                        st.events.clear();
+                        st.source_note = Some(msg);
+                    }
+                    std::thread::sleep(Duration::from_millis(1000));
+                    continue;
+                }
+            }
+        }
+
+        let Some(ref active_dupl) = dupl else {
+            continue;
+        };
+
+        let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
+        let mut resource: Option<IDXGIResource> = None;
+        let acquire_res = unsafe { active_dupl.AcquireNextFrame(120, &mut frame_info, &mut resource) };
+
+        match acquire_res {
+            Ok(()) => {
+                drop(resource);
+                let _ = unsafe { active_dupl.ReleaseFrame() };
+                if frame_info.LastPresentTime != 0 && frame_info.AccumulatedFrames > 0 {
+                    if let Ok(mut st) = shared.state.lock() {
+                        let now = Instant::now();
+                        st.events.push_back((now, frame_info.AccumulatedFrames));
+                        let cutoff = now
+                            .checked_sub(Duration::from_millis(FPS_WINDOW_MS))
+                            .unwrap_or(now);
+                        while st.events.front().is_some_and(|(ts, _)| *ts < cutoff) {
+                            st.events.pop_front();
+                        }
+                    }
+                }
+            }
+            Err(err) if err.code() == DXGI_ERROR_WAIT_TIMEOUT => {
+                if let Ok(mut st) = shared.state.lock() {
+                    let now = Instant::now();
+                    let cutoff = now
+                        .checked_sub(Duration::from_millis(FPS_WINDOW_MS))
+                        .unwrap_or(now);
+                    while st.events.front().is_some_and(|(ts, _)| *ts < cutoff) {
+                        st.events.pop_front();
+                    }
+                }
+            }
+            Err(_) => {
+                // Exclusive fullscreen, UAC, or resolution switch drops DXGI duplication cleanly until display reattaches.
+                dupl = None;
+                if let Ok(mut st) = shared.state.lock() {
+                    st.capture_active = false;
+                    st.activated_at = None;
+                    st.events.clear();
+                    st.source_note = Some(
+                        "DXGI display capture paused (exclusive fullscreen or display switch)."
+                            .to_string(),
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
         }
     }
 }
@@ -441,11 +770,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn computes_real_fps_only_from_measured_window_and_respects_warmup() {
+        let start = Instant::now();
+        let mut events = VecDeque::new();
+        assert!(compute_fps_from_events(false, Some(start), &events, start + Duration::from_secs(1)).is_none());
+        assert!(compute_fps_from_events(true, Some(start), &events, start + Duration::from_millis(200)).is_none());
+
+        let idle_fps = compute_fps_from_events(true, Some(start), &events, start + Duration::from_secs(1))
+            .expect("after warmup idle desktop reads 0");
+        assert_eq!(idle_fps, 0.0);
+
+        for i in 1..=60 {
+            events.push_back((start + Duration::from_millis(i * 16), 1));
+        }
+        let measured = compute_fps_from_events(true, Some(start), &events, start + Duration::from_secs(1))
+            .expect("measured fps present");
+        assert!((measured - 60.0).abs() < 0.01);
+    }
+
+    #[test]
     fn bounds_ring_buffer_and_never_estimates_fps() {
         let engine = PerformanceMonitoringEngine::new();
         for _ in 0..(MAX_RING_BUFFER_SAMPLES + 10) {
             let s = engine.sample_now();
-            assert!(s.fps.is_none());
+            if let Some(fps) = s.fps {
+                assert!(fps.is_finite() && (0.0..=1000.0).contains(&fps));
+                assert!(s.fps_source.is_some());
+            } else {
+                assert!(s.fps_source.is_none());
+            }
         }
         let history = engine.recent_samples(200);
         assert_eq!(history.len(), MAX_RING_BUFFER_SAMPLES);

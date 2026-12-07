@@ -183,7 +183,7 @@ export function ExternalOverlayWindow() {
               <span className="text-[10px] font-medium" style={{ color: '#94A3B8' }}>
                 FPS
               </span>
-              <span>{m.fps !== null ? m.fps.toFixed(0) : 'Not captured'}</span>
+              <span>{m.fps !== null ? m.fps.toFixed(0) : 'N/A'}</span>
             </div>
           )}
         </div>

@@ -191,6 +191,7 @@ export interface SystemMetricsSample {
   cpuTempC: number | null;
   gpuTempC: number | null;
   fps: number | null;
+  fpsSource?: string | null;
   sensorNotes: string[];
   desktopRuntimeAvailable?: boolean;
 }

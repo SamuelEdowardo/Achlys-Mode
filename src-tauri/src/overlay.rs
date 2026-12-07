@@ -9,9 +9,9 @@ use tauri::{
 use crate::models::{MonitorDescriptor, OverlaySettings, OverlayStatus, OverlayWindowPayload};
 
 const OVERLAY_WIDTH_COMPACT: f64 = 204.0;
-const OVERLAY_HEIGHT_COMPACT: f64 = 138.0;
+const OVERLAY_HEIGHT_COMPACT: f64 = 154.0;
 const OVERLAY_WIDTH_STANDARD: f64 = 236.0;
-const OVERLAY_HEIGHT_STANDARD: f64 = 162.0;
+const OVERLAY_HEIGHT_STANDARD: f64 = 180.0;
 const OVERLAY_MARGIN: i32 = 14;
 
 fn hud_dimensions(settings: &OverlaySettings) -> (f64, f64) {

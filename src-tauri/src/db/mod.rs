@@ -88,7 +88,7 @@ impl DatabaseManager {
                 let backup = Self::create_backup_file(&db_path)?;
                 last_backup_path = Some(backup.to_string_lossy().into_owned());
             }
-            Self::apply_migrations(&conn)?;
+            Self::apply_migrations(&conn, existing_version)?;
         } else {
             Self::seed_defaults(&conn)?;
         }
@@ -160,7 +160,7 @@ impl DatabaseManager {
         Ok(names)
     }
 
-    fn apply_migrations(conn: &Connection) -> Result<(), DbError> {
+    fn apply_migrations(conn: &Connection, existing_version: u32) -> Result<(), DbError> {
         conn.execute_batch(SCHEMA_V1_SQL)?;
 
         let app_cols = Self::table_columns(conn, "app_settings")?;
@@ -214,6 +214,13 @@ impl DatabaseManager {
                 [],
             )?;
         }
+        if existing_version > 0 && existing_version < 6 {
+            // Enable live FPS channel once upon upgrading from pre-FPS builds so overlay users see DXGI FPS out of the box.
+            conn.execute(
+                "UPDATE overlay_settings SET show_fps = 1 WHERE id = 1",
+                [],
+            )?;
+        }
 
         let now = Utc::now().to_rfc3339();
         conn.execute(
@@ -242,7 +249,7 @@ impl DatabaseManager {
                 id, global_enabled, position, opacity_pct,
                 show_cpu, show_ram, show_gpu, show_vram, show_temp, show_fps,
                 monitor_index, hud_scale, updated_at
-            ) VALUES (1, 0, 'top-right', 90, 1, 1, 1, 0, 0, 0, 0, 'compact', ?1)",
+            ) VALUES (1, 0, 'top-right', 90, 1, 1, 1, 0, 0, 1, 0, 'compact', ?1)",
             params![now],
         )?;
 
@@ -1204,7 +1211,7 @@ mod tests {
         let db = DatabaseManager::open_at(path.clone()).expect("open db");
         let health = db.health_report().expect("health");
         assert!(health.integrity_ok);
-        assert_eq!(health.schema_version, 5);
+        assert_eq!(health.schema_version, 6);
         assert!(health.db_size_bytes > 0);
 
         let settings = db.get_app_settings().expect("app settings");
@@ -1219,6 +1226,7 @@ mod tests {
         let overlay = db.get_overlay_settings().expect("overlay settings");
         assert!(!overlay.global_enabled);
         assert!(overlay.opacity_pct >= 85);
+        assert!(overlay.show_fps);
         assert_eq!(overlay.monitor_index, 0);
         assert_eq!(overlay.hud_scale, "compact");
 
