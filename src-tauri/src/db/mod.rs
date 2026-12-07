@@ -11,13 +11,14 @@ use uuid::Uuid;
 
 use crate::models::{
     ActivationMode, AppSettings, AuditLogEntry, DatabaseHealthReport, GameEntry, NewGameInput,
-    OverlaySettings, PerformanceProfile, ProtectedApp, SafetyPolicySummary, SafetyTier,
-    SessionLogEntry, SystemSnapshot, UpdateGameProfileInput,
+    OperatingMode, OverlaySettings, PerformanceProfile, ProtectedApp, SafetyPolicySummary,
+    SafetyTier, SystemSnapshot, UpdateGameProfileInput,
 };
 
 use self::schema::{CURRENT_SCHEMA_VERSION, SCHEMA_V1_SQL};
 
-const MAX_ROTATED_BACKUPS: usize = 5;
+const MAX_ROTATED_BACKUPS: usize = 1;
+const MAX_DISK_AUDIT_ROWS: usize = 10;
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -78,7 +79,8 @@ impl DatabaseManager {
         }
 
         let conn = Connection::open(&db_path)?;
-        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
+        // Switch away from multi-file WAL journaling to compact single-file DELETE mode for minimal storage footprint.
+        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = DELETE;")?;
 
         let existing_version = Self::read_schema_version(&conn)?;
         if existing_version < CURRENT_SCHEMA_VERSION {
@@ -91,6 +93,9 @@ impl DatabaseManager {
             Self::seed_defaults(&conn)?;
         }
 
+        Self::prune_transient_logs(&conn, existing_version < CURRENT_SCHEMA_VERSION)?;
+        let _ = Self::rotate_backups(&db_path);
+
         let (integrity_ok, integrity_message) = Self::run_integrity_pragma(&conn)?;
         if last_backup_path.is_none() {
             last_backup_path = Self::find_latest_backup(&db_path)
@@ -100,6 +105,7 @@ impl DatabaseManager {
         let initial_health = DatabaseHealthReport {
             db_path: db_path.to_string_lossy().into_owned(),
             schema_version: CURRENT_SCHEMA_VERSION,
+            db_size_bytes: Self::db_file_size_bytes(&db_path),
             integrity_ok,
             integrity_message,
             corruption_recovered,
@@ -188,6 +194,12 @@ impl DatabaseManager {
                 [],
             )?;
         }
+        if !app_cols.iter().any(|n| n == "operating_mode") {
+            conn.execute(
+                "ALTER TABLE app_settings ADD COLUMN operating_mode TEXT NOT NULL DEFAULT 'Gaming'",
+                [],
+            )?;
+        }
 
         let overlay_cols = Self::table_columns(conn, "overlay_settings")?;
         if !overlay_cols.iter().any(|n| n == "monitor_index") {
@@ -216,11 +228,11 @@ impl DatabaseManager {
         let now = Utc::now().to_rfc3339();
         conn.execute(
             "INSERT OR IGNORE INTO app_settings (
-                id, theme, ui_theme, launch_on_startup, default_performance_profile,
-                default_activation_mode, refresh_interval_ms, log_level,
+                id, theme, ui_theme, launch_on_startup, operating_mode,
+                default_performance_profile, default_activation_mode, refresh_interval_ms, log_level,
                 confirm_before_close_apps, focus_dnd_enabled, prioritize_foreground_app,
                 minimize_to_tray, global_hotkey_enabled, focus_excluded_processes, updated_at
-            ) VALUES (1, 'dark', 'demon', 0, 'Balanced', 'Manual', 1000, 'info', 1, 1, 1, 1, 1, '', ?1)",
+            ) VALUES (1, 'dark', 'demon', 0, 'Gaming', 'Balanced', 'Manual', 1000, 'info', 1, 1, 1, 1, 1, '', ?1)",
             params![now],
         )?;
 
@@ -423,6 +435,27 @@ impl DatabaseManager {
         Ok(None)
     }
 
+    fn db_file_size_bytes(db_path: &Path) -> u64 {
+        fs::metadata(db_path).map(|m| m.len()).unwrap_or(0)
+    }
+
+    /// Removes transient session history, resolved snapshots, and audit bloat beyond MAX_DISK_AUDIT_ROWS.
+    fn prune_transient_logs(conn: &Connection, force_vacuum: bool) -> Result<(), DbError> {
+        let mut purged_rows = 0usize;
+        purged_rows += conn.execute("DELETE FROM session_logs", [])?;
+        purged_rows += conn.execute("DELETE FROM system_snapshots WHERE status != 'Active'", [])?;
+        purged_rows += conn.execute(
+            "DELETE FROM audit_logs WHERE id NOT IN (
+                SELECT id FROM audit_logs ORDER BY timestamp DESC LIMIT ?1
+            )",
+            params![MAX_DISK_AUDIT_ROWS as i64],
+        )?;
+        if purged_rows > 0 || force_vacuum {
+            conn.execute_batch("VACUUM;")?;
+        }
+        Ok(())
+    }
+
     pub fn health_report(&self) -> Result<DatabaseHealthReport, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
         let (integrity_ok, integrity_message) = Self::run_integrity_pragma(&conn)?;
@@ -432,6 +465,7 @@ impl DatabaseManager {
         Ok(DatabaseHealthReport {
             db_path: self.db_path.to_string_lossy().into_owned(),
             schema_version: CURRENT_SCHEMA_VERSION,
+            db_size_bytes: Self::db_file_size_bytes(&self.db_path),
             integrity_ok,
             integrity_message,
             corruption_recovered: self.initial_health.corruption_recovered,
@@ -440,10 +474,19 @@ impl DatabaseManager {
         })
     }
 
+    pub fn compact_database(&self) -> Result<DatabaseHealthReport, DbError> {
+        {
+            let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+            Self::prune_transient_logs(&conn, true)?;
+        }
+        let _ = Self::rotate_backups(&self.db_path);
+        self.health_report()
+    }
+
     pub fn create_manual_backup(&self) -> Result<String, DbError> {
         {
             let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
-            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+            Self::prune_transient_logs(&conn, false)?;
         }
         let backup = Self::create_backup_file(&self.db_path)?;
         let backup_str = backup.to_string_lossy().into_owned();
@@ -461,10 +504,11 @@ impl DatabaseManager {
     pub fn get_app_settings(&self) -> Result<AppSettings, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
         conn.query_row(
-            "SELECT theme, ui_theme, launch_on_startup, default_performance_profile,
-                    default_activation_mode, refresh_interval_ms, log_level,
-                    confirm_before_close_apps, focus_dnd_enabled, prioritize_foreground_app,
-                    minimize_to_tray, global_hotkey_enabled, focus_excluded_processes
+            "SELECT theme, ui_theme, launch_on_startup, operating_mode,
+                    default_performance_profile, default_activation_mode, refresh_interval_ms,
+                    log_level, confirm_before_close_apps, focus_dnd_enabled,
+                    prioritize_foreground_app, minimize_to_tray, global_hotkey_enabled,
+                    focus_excluded_processes
              FROM app_settings WHERE id = 1",
             [],
             |row| {
@@ -473,9 +517,10 @@ impl DatabaseManager {
                     "demon" | "futuristic" | "ghost" | "pink" => raw_skin,
                     _ => "demon".to_string(),
                 };
-                let profile_str: String = row.get(3)?;
-                let mode_str: String = row.get(4)?;
-                let excluded_raw: String = row.get(12)?;
+                let op_mode_str: String = row.get(3)?;
+                let profile_str: String = row.get(4)?;
+                let mode_str: String = row.get(5)?;
+                let excluded_raw: String = row.get(13)?;
                 let focus_excluded_processes = excluded_raw
                     .split(',')
                     .map(|s| s.trim().to_ascii_lowercase())
@@ -485,15 +530,16 @@ impl DatabaseManager {
                     theme: row.get(0)?,
                     ui_theme,
                     launch_on_startup: row.get::<_, i64>(2)? != 0,
+                    operating_mode: OperatingMode::from_str_lossy(&op_mode_str),
                     default_performance_profile: PerformanceProfile::from_str_lossy(&profile_str),
                     default_activation_mode: ActivationMode::from_str_lossy(&mode_str),
-                    refresh_interval_ms: row.get(5)?,
-                    log_level: row.get(6)?,
-                    confirm_before_close_apps: row.get::<_, i64>(7)? != 0,
-                    focus_dnd_enabled: row.get::<_, i64>(8)? != 0,
-                    prioritize_foreground_app: row.get::<_, i64>(9)? != 0,
-                    minimize_to_tray: row.get::<_, i64>(10)? != 0,
-                    global_hotkey_enabled: row.get::<_, i64>(11)? != 0,
+                    refresh_interval_ms: row.get(6)?,
+                    log_level: row.get(7)?,
+                    confirm_before_close_apps: row.get::<_, i64>(8)? != 0,
+                    focus_dnd_enabled: row.get::<_, i64>(9)? != 0,
+                    prioritize_foreground_app: row.get::<_, i64>(10)? != 0,
+                    minimize_to_tray: row.get::<_, i64>(11)? != 0,
+                    global_hotkey_enabled: row.get::<_, i64>(12)? != 0,
                     focus_excluded_processes,
                 })
             },
@@ -538,22 +584,24 @@ impl DatabaseManager {
                     theme = ?1,
                     ui_theme = ?2,
                     launch_on_startup = ?3,
-                    default_performance_profile = ?4,
-                    default_activation_mode = ?5,
-                    refresh_interval_ms = ?6,
-                    log_level = ?7,
-                    confirm_before_close_apps = ?8,
-                    focus_dnd_enabled = ?9,
-                    prioritize_foreground_app = ?10,
-                    minimize_to_tray = ?11,
-                    global_hotkey_enabled = ?12,
-                    focus_excluded_processes = ?13,
-                    updated_at = ?14
+                    operating_mode = ?4,
+                    default_performance_profile = ?5,
+                    default_activation_mode = ?6,
+                    refresh_interval_ms = ?7,
+                    log_level = ?8,
+                    confirm_before_close_apps = ?9,
+                    focus_dnd_enabled = ?10,
+                    prioritize_foreground_app = ?11,
+                    minimize_to_tray = ?12,
+                    global_hotkey_enabled = ?13,
+                    focus_excluded_processes = ?14,
+                    updated_at = ?15
                  WHERE id = 1",
                 params![
                     settings.theme,
                     settings.ui_theme,
                     settings.launch_on_startup as i64,
+                    settings.operating_mode.as_str(),
                     settings.default_performance_profile.as_str(),
                     settings.default_activation_mode.as_str(),
                     settings.refresh_interval_ms,
@@ -1040,52 +1088,18 @@ impl DatabaseManager {
 
     pub fn update_snapshot_status(&self, snapshot_id: &str, status: &str) -> Result<(), DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
-        conn.execute(
-            "UPDATE system_snapshots SET status = ?1 WHERE id = ?2",
-            params![status, snapshot_id],
-        )?;
-        Ok(())
-    }
-
-    pub fn list_session_logs(&self, limit: usize) -> Result<Vec<SessionLogEntry>, DbError> {
-        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
-        let mut stmt = conn.prepare(
-            "SELECT id, game_id, game_name, started_at, ended_at, duration_seconds, profile_used, resource_summary
-             FROM session_logs
-             ORDER BY started_at DESC
-             LIMIT ?1",
-        )?;
-        let rows = stmt.query_map(params![limit as i64], |row| {
-            Ok(SessionLogEntry {
-                id: row.get(0)?,
-                game_id: row.get(1)?,
-                game_name: row.get(2)?,
-                started_at: row.get(3)?,
-                ended_at: row.get(4)?,
-                duration_seconds: row.get(5)?,
-                profile_used: row.get(6)?,
-                resource_summary: row.get(7)?,
-            })
-        })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
-    }
-
-    pub fn record_session_log(&self, entry: &SessionLogEntry) -> Result<(), DbError> {
-        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
-        conn.execute(
-            "INSERT INTO session_logs (id, game_id, game_name, started_at, ended_at, duration_seconds, profile_used, resource_summary)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                entry.id,
-                entry.game_id,
-                entry.game_name,
-                entry.started_at,
-                entry.ended_at,
-                entry.duration_seconds,
-                entry.profile_used,
-                entry.resource_summary
-            ],
-        )?;
+        if status == "Active" {
+            conn.execute(
+                "UPDATE system_snapshots SET status = ?1 WHERE id = ?2",
+                params![status, snapshot_id],
+            )?;
+        } else {
+            // Once reverted or resolved, remove the snapshot instead of retaining historical disk bloat.
+            conn.execute(
+                "DELETE FROM system_snapshots WHERE id = ?1",
+                params![snapshot_id],
+            )?;
+        }
         Ok(())
     }
 
@@ -1136,6 +1150,12 @@ impl DatabaseManager {
                 outcome
             ],
         )?;
+        conn.execute(
+            "DELETE FROM audit_logs WHERE id NOT IN (
+                SELECT id FROM audit_logs ORDER BY timestamp DESC LIMIT ?1
+            )",
+            params![MAX_DISK_AUDIT_ROWS as i64],
+        )?;
         Ok(())
     }
 
@@ -1149,6 +1169,7 @@ impl DatabaseManager {
             tx.execute("DELETE FROM protected_apps WHERE is_system_default = 0", [])?;
             tx.commit()?;
             Self::seed_defaults(&conn)?;
+            Self::prune_transient_logs(&conn, true)?;
         }
         self.record_audit(
             "DatabaseManager",
@@ -1183,11 +1204,13 @@ mod tests {
         let db = DatabaseManager::open_at(path.clone()).expect("open db");
         let health = db.health_report().expect("health");
         assert!(health.integrity_ok);
-        assert_eq!(health.schema_version, 4);
+        assert_eq!(health.schema_version, 5);
+        assert!(health.db_size_bytes > 0);
 
         let settings = db.get_app_settings().expect("app settings");
         assert_eq!(settings.theme, "dark");
         assert_eq!(settings.ui_theme, "demon");
+        assert_eq!(settings.operating_mode, OperatingMode::Gaming);
         assert!(settings.prioritize_foreground_app);
         assert!(settings.minimize_to_tray);
         assert!(settings.global_hotkey_enabled);
@@ -1227,6 +1250,54 @@ mod tests {
             let saved = db.update_app_settings(&next).expect("save skin");
             assert_eq!(saved.ui_theme, valid_skin);
         }
+
+        let mut eff_settings = db.get_app_settings().expect("settings");
+        eff_settings.operating_mode = OperatingMode::Efficiency;
+        let saved_eff = db.update_app_settings(&eff_settings).expect("save efficiency");
+        assert_eq!(saved_eff.operating_mode, OperatingMode::Efficiency);
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn storage_compaction_caps_audit_and_purges_resolved_snapshots() {
+        let path = temp_db_path("compact");
+        let db = DatabaseManager::open_at(path.clone()).expect("open db");
+
+        for idx in 0..16 {
+            db.record_audit(
+                "Test",
+                "CapAudit",
+                &format!("item-{idx}"),
+                None,
+                None,
+                "Success",
+            )
+            .expect("record audit");
+        }
+        let audits = db.list_audit_logs(50).expect("list audits");
+        assert!(audits.len() <= MAX_DISK_AUDIT_ROWS);
+
+        let snap = SystemSnapshot {
+            id: "snap-1".to_string(),
+            session_id: "sess-1".to_string(),
+            target_setting: "PowerPlan".to_string(),
+            original_value: "Balanced".to_string(),
+            applied_value: "Eco".to_string(),
+            status: "Active".to_string(),
+            created_at: Utc::now().to_rfc3339(),
+        };
+        db.save_system_snapshot(&snap).expect("save snapshot");
+        assert_eq!(db.list_pending_snapshots().expect("pending").len(), 1);
+
+        db.update_snapshot_status(&snap.id, "Reverted")
+            .expect("revert removes snapshot");
+        assert!(db.list_pending_snapshots().expect("pending after revert").is_empty());
+
+        let report = db.compact_database().expect("compact db");
+        assert!(report.integrity_ok);
+        assert!(report.db_size_bytes > 0);
+        assert!(!path.with_extension("db-wal").exists());
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }

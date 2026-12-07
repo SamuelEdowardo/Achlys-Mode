@@ -10,16 +10,19 @@ mod recovery;
 mod safety;
 mod session;
 
+use std::collections::VecDeque;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use chrono::Utc;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tracing_subscriber::EnvFilter;
+use uuid::Uuid;
 
 use crate::background::BackgroundAppManager;
 use crate::db::DatabaseManager;
@@ -29,14 +32,17 @@ use crate::models::{
     ActivationMode, AppSettings, AuditLogEntry, BackgroundProcessItem, CockpitStatusPayload,
     DatabaseHealthReport, DetectedGameInfo, DiscoveredGameCandidate, ExecutableInspection,
     ForegroundFocusInfo, GameEntry, GamingModeState, GracefulCloseOutcome, MonitorDescriptor,
-    NewGameInput, OverlaySettings, OverlayWindowPayload, PerformanceProfile, ProtectedApp,
-    RecoveryReportItem, SafetyPolicySummary, SafetyTier, SessionLogEntry, SystemMetricsSample,
-    UpdateGameProfileInput,
+    NewGameInput, OperatingMode, OverlaySettings, OverlayWindowPayload, PerformanceProfile,
+    ProtectedApp, RecoveryReportItem, SafetyPolicySummary, SafetyTier, SessionLogEntry,
+    SystemMetricsSample, UpdateGameProfileInput,
 };
 use crate::monitor::PerformanceMonitoringEngine;
 use crate::optimizer::OptimizationExecutionEngine;
 use crate::safety::AdaptiveSafetyEngine;
 use crate::session::GameSessionManager;
+
+const MAX_IN_MEMORY_SESSIONS: usize = 25;
+const MAX_IN_MEMORY_AUDIT_EVENTS: usize = 60;
 
 static MINIMIZE_TO_TRAY: AtomicBool = AtomicBool::new(true);
 static HOTKEY_ENABLED: AtomicBool = AtomicBool::new(true);
@@ -47,6 +53,9 @@ struct RuntimeCoordinator {
     saw_active_game_process: bool,
     last_detected_game: Option<DetectedGameInfo>,
     foreground_app: Option<ForegroundFocusInfo>,
+    efficiency_active_count: usize,
+    session_history: VecDeque<SessionLogEntry>,
+    audit_history: VecDeque<AuditLogEntry>,
 }
 
 struct AppState {
@@ -88,6 +97,53 @@ fn apply_validated_optimizations(
     }
 }
 
+fn record_runtime_session(state: &AppState, entry: SessionLogEntry) {
+    if let Ok(mut runtime) = state.runtime.lock() {
+        runtime.session_history.push_front(entry);
+        while runtime.session_history.len() > MAX_IN_MEMORY_SESSIONS {
+            runtime.session_history.pop_back();
+        }
+    }
+}
+
+fn record_runtime_audit(
+    state: &AppState,
+    module: &str,
+    action: &str,
+    target: &str,
+    before_state: Option<&str>,
+    after_state: Option<&str>,
+    outcome: &str,
+) {
+    if let Ok(mut runtime) = state.runtime.lock() {
+        runtime.audit_history.push_front(AuditLogEntry {
+            id: Uuid::new_v4().to_string(),
+            timestamp: Utc::now().to_rfc3339(),
+            module: module.to_string(),
+            action: action.to_string(),
+            target: target.to_string(),
+            before_state: before_state.map(str::to_string),
+            after_state: after_state.map(str::to_string),
+            outcome: outcome.to_string(),
+        });
+        while runtime.audit_history.len() > MAX_IN_MEMORY_AUDIT_EVENTS {
+            runtime.audit_history.pop_back();
+        }
+    }
+}
+
+fn effective_performance_profile(
+    app_settings: &AppSettings,
+    game: Option<&GameEntry>,
+) -> PerformanceProfile {
+    if app_settings.operating_mode == OperatingMode::Efficiency {
+        PerformanceProfile::Eco
+    } else {
+        game.map(|g| g.performance_profile)
+            .unwrap_or(app_settings.default_performance_profile)
+    }
+}
+
 fn restore_session_snapshots(state: &AppState, session_id: Option<&str>) -> Vec<RecoveryReportItem> {
     let snapshots = match session_id {
         Some(sid) => state.db.list_snapshots_for_session(sid).unwrap_or_default(),
@@ -101,7 +157,8 @@ fn restore_session_snapshots(state: &AppState, session_id: Option<&str>) -> Vec<
         let _ = state
             .db
             .update_snapshot_status(&item.snapshot_id, &item.outcome);
-        let _ = state.db.record_audit(
+        record_runtime_audit(
+            state,
             "RecoveryManager",
             "ConditionalRollback",
             &item.target_setting,
@@ -114,7 +171,7 @@ fn restore_session_snapshots(state: &AppState, session_id: Option<&str>) -> Vec<
 }
 
 fn sync_foreground_priority(state: &AppState) -> bool {
-    let (session_state, active_game_id, prev_pid, prev_status) = {
+    let (session_state, active_game_id, prev_pid, prev_status, prev_eff_count) = {
         let Ok(runtime) = state.runtime.lock() else {
             return false;
         };
@@ -123,6 +180,7 @@ fn sync_foreground_priority(state: &AppState) -> bool {
             runtime.session.active_game_id.clone(),
             runtime.foreground_app.as_ref().map(|f| f.pid),
             runtime.foreground_app.as_ref().map(|f| f.priority_status.clone()),
+            runtime.efficiency_active_count,
         )
     };
 
@@ -134,23 +192,39 @@ fn sync_foreground_priority(state: &AppState) -> bool {
     let protected_apps = state.db.list_protected_apps().unwrap_or_default();
 
     let session_active = session_state == GamingModeState::Active;
+    let is_efficiency = app_settings.operating_mode == OperatingMode::Efficiency;
     let session_safety_tier = active_game_id
         .as_ref()
         .and_then(|id| games.iter().find(|g| &g.id == id))
         .map(|g| g.safety_tier)
         .unwrap_or(SafetyTier::Standard);
 
-    let (fg_info, events) = state.foreground.sync_focus(
+    let (eff_count, eff_events) = if session_active && is_efficiency {
+        state.foreground.sync_efficiency_sweep(
+            true,
+            &games,
+            &protected_apps,
+            &app_settings.focus_excluded_processes,
+        )
+    } else {
+        state.foreground.sync_efficiency_sweep(false, &[], &[], &[])
+    };
+
+    let (fg_info, fg_events) = state.foreground.sync_focus(
         session_active,
         app_settings.prioritize_foreground_app,
+        is_efficiency,
         session_safety_tier,
         &games,
         &protected_apps,
         &app_settings.focus_excluded_processes,
     );
 
-    for ev in &events {
-        let _ = state.db.record_audit(
+    let mut had_events = false;
+    for ev in eff_events.iter().chain(fg_events.iter()) {
+        had_events = true;
+        record_runtime_audit(
+            state,
             "ForegroundFocusEngine",
             &ev.action,
             &ev.target,
@@ -165,15 +239,21 @@ fn sync_foreground_priority(state: &AppState) -> bool {
 
     if let Ok(mut runtime) = state.runtime.lock() {
         runtime.foreground_app = fg_info;
+        runtime.efficiency_active_count = eff_count;
     }
 
-    prev_pid != next_pid || prev_status != next_status || !events.is_empty()
+    prev_pid != next_pid
+        || prev_status != next_status
+        || prev_eff_count != eff_count
+        || had_events
 }
 
 fn release_foreground_priority(state: &AppState) {
-    let events = state.foreground.restore_active_lease();
+    let mut events = state.foreground.restore_active_lease();
+    events.extend(state.foreground.restore_efficiency_leases());
     for ev in &events {
-        let _ = state.db.record_audit(
+        record_runtime_audit(
+            state,
             "ForegroundFocusEngine",
             &ev.action,
             &ev.target,
@@ -184,6 +264,7 @@ fn release_foreground_priority(state: &AppState) {
     }
     if let Ok(mut runtime) = state.runtime.lock() {
         runtime.foreground_app = None;
+        runtime.efficiency_active_count = 0;
     }
 }
 
@@ -215,6 +296,8 @@ fn build_overlay_payload(state: &AppState) -> Result<OverlayWindowPayload, Strin
 
     Ok(OverlayWindowPayload {
         status,
+        operating_mode: app_settings.operating_mode,
+        efficiency_active_count: runtime.efficiency_active_count,
         settings,
         metrics,
         active_game_name: active_game.map(|g| g.display_name),
@@ -292,6 +375,8 @@ fn build_cockpit_payload(state: &AppState) -> Result<CockpitStatusPayload, Strin
 
     Ok(CockpitStatusPayload {
         gaming_mode_state: runtime.session.state,
+        operating_mode: app_settings.operating_mode,
+        efficiency_active_count: runtime.efficiency_active_count,
         active_game,
         detected_game: runtime.last_detected_game.clone(),
         foreground_app: runtime.foreground_app.clone(),
@@ -389,7 +474,7 @@ fn poll_runtime_tick(
                                     sid,
                                     game.display_name.clone(),
                                     game.safety_tier,
-                                    game.performance_profile,
+                                    effective_performance_profile(&app_settings, Some(game)),
                                     app_settings.focus_dnd_enabled && game.focus_enabled,
                                 ));
                             }
@@ -425,7 +510,8 @@ fn poll_runtime_tick(
 
     if let Some((sid, name, tier, perf, focus_on)) = auto_started {
         let opt_note = apply_validated_optimizations(&state, &sid, tier, perf, focus_on);
-        let _ = state.db.record_audit(
+        record_runtime_audit(
+            &state,
             "GameDetectionEngine",
             "AutoActivate",
             &name,
@@ -438,14 +524,17 @@ fn poll_runtime_tick(
     if let Some((sid, log)) = completed_session {
         release_foreground_priority(&state);
         let _ = restore_session_snapshots(&state, Some(&sid));
-        let _ = state.db.record_session_log(&log);
-        let _ = state.db.record_audit(
+        let summary = log.resource_summary.clone();
+        let game_name = log.game_name.clone();
+        record_runtime_session(&state, log);
+        record_runtime_audit(
+            &state,
             "GameSessionManager",
             "AutoRestoreOnGameExit",
-            &log.game_name,
+            &game_name,
             Some("Active"),
             Some("Inactive"),
-            &log.resource_summary,
+            &summary,
         );
     }
 
@@ -486,17 +575,19 @@ fn update_app_settings(
     if prev.as_ref().is_none_or(|p| p.launch_on_startup != saved.launch_on_startup) {
         match OptimizationExecutionEngine::sync_windows_startup(saved.launch_on_startup) {
             Ok(msg) => {
-                let _ = state.db.record_audit(
+                record_runtime_audit(
+                    &state,
                     "Settings",
                     "SyncWindowsStartup",
                     "HKCU\\...\\Run\\AchlysMode",
-                    prev.map(|p| p.launch_on_startup.to_string()).as_deref(),
-                    Some(&saved.launch_on_startup.to_string()),
+                    prev.as_ref().map(|p| if p.launch_on_startup { "true" } else { "false" }),
+                    Some(if saved.launch_on_startup { "true" } else { "false" }),
                     &msg,
                 );
             }
             Err(err) => {
-                let _ = state.db.record_audit(
+                record_runtime_audit(
+                    &state,
                     "Settings",
                     "SyncWindowsStartup",
                     "HKCU\\...\\Run\\AchlysMode",
@@ -505,6 +596,52 @@ fn update_app_settings(
                     &format!("Skipped startup sync: {err}"),
                 );
             }
+        }
+    }
+
+    // Reconfigure active session optimizations live if user switches between Gaming and Light Mode (Efficiency).
+    if prev
+        .as_ref()
+        .is_some_and(|p| p.operating_mode != saved.operating_mode)
+    {
+        let active_session = {
+            let Ok(runtime) = state.runtime.lock() else {
+                return Err("Runtime lock poisoned".to_string());
+            };
+            if runtime.session.state == GamingModeState::Active {
+                runtime
+                    .session
+                    .session_id
+                    .clone()
+                    .map(|sid| (sid, runtime.session.active_game_id.clone()))
+            } else {
+                None
+            }
+        };
+
+        if let Some((sid, active_gid)) = active_session {
+            release_foreground_priority(&state);
+            let _ = restore_session_snapshots(&state, Some(&sid));
+            let games = state.db.list_games().unwrap_or_default();
+            let selected = active_gid
+                .as_ref()
+                .and_then(|id| games.iter().find(|g| &g.id == id));
+            let tier = selected
+                .map(|g| g.safety_tier)
+                .unwrap_or(SafetyTier::Standard);
+            let perf = effective_performance_profile(&saved, selected);
+            let focus_on =
+                saved.focus_dnd_enabled && selected.map(|g| g.focus_enabled).unwrap_or(true);
+            let opt_note = apply_validated_optimizations(&state, &sid, tier, perf, focus_on);
+            record_runtime_audit(
+                &state,
+                "OperatingMode",
+                "SwitchLiveMode",
+                saved.operating_mode.as_str(),
+                prev.as_ref().map(|p| p.operating_mode.as_str()),
+                Some(saved.operating_mode.as_str()),
+                &opt_note,
+            );
         }
     }
 
@@ -623,7 +760,8 @@ fn launch_game_and_activate(
                     .map_err(|_| "Runtime lock poisoned".to_string())?;
                 runtime.session.fail_session(err_msg.clone());
             }
-            let _ = state.db.record_audit(
+            record_runtime_audit(
+                &state,
                 "GameLauncher",
                 "LaunchGameFailed",
                 &game.exe_path,
@@ -637,10 +775,12 @@ fn launch_game_and_activate(
     };
 
     let pid = child.id();
+    let effective_perf = effective_performance_profile(&app_settings, Some(&game));
     let profile_label = format!(
-        "{} / {}",
+        "{} / {} / {}",
+        app_settings.operating_mode.as_str(),
         game.safety_tier.as_str(),
-        game.performance_profile.as_str()
+        effective_perf.as_str()
     );
     let session_id = {
         let mut runtime = state
@@ -680,22 +820,21 @@ fn launch_game_and_activate(
         &state,
         &session_id,
         game.safety_tier,
-        game.performance_profile,
+        effective_perf,
         app_settings.focus_dnd_enabled && game.focus_enabled,
     );
 
-    state
-        .db
-        .record_audit(
-            "GameLauncher",
-            "LaunchAndActivate",
-            &game.exe_path,
-            Some("Inactive"),
-            Some(&format!("Active (PID {pid})")),
-            &format!("{} {}", policy.reason, opt_note),
-        )
-        .map_err(|e| e.to_string())?;
+    record_runtime_audit(
+        &state,
+        "GameLauncher",
+        "LaunchAndActivate",
+        &game.exe_path,
+        Some("Inactive"),
+        Some(&format!("Active (PID {pid})")),
+        &format!("{} {}", policy.reason, opt_note),
+    );
 
+    let _ = sync_foreground_priority(&state);
     sync_overlay_from_state(&app, &state);
     build_cockpit_payload(&state)
 }
@@ -715,9 +854,7 @@ fn set_gaming_mode_manual(
         .map(|g| g.safety_tier)
         .unwrap_or(SafetyTier::Standard);
     let app_settings = state.db.get_app_settings().map_err(|e| e.to_string())?;
-    let perf = selected
-        .map(|g| g.performance_profile)
-        .unwrap_or(app_settings.default_performance_profile);
+    let perf = effective_performance_profile(&app_settings, selected);
     let focus_on = app_settings.focus_dnd_enabled
         && selected.map(|g| g.focus_enabled).unwrap_or(true);
     let overlay_settings = state.db.get_overlay_settings().map_err(|e| e.to_string())?;
@@ -733,8 +870,19 @@ fn set_gaming_mode_manual(
         }
         let target_name = selected
             .map(|g| g.display_name.clone())
-            .unwrap_or_else(|| "System Profile".to_string());
-        let profile_label = format!("{} / {}", tier.as_str(), perf.as_str());
+            .unwrap_or_else(|| {
+                if app_settings.operating_mode == OperatingMode::Efficiency {
+                    "Light Mode (Efficiency)".to_string()
+                } else {
+                    "System Profile".to_string()
+                }
+            });
+        let profile_label = format!(
+            "{} / {} / {}",
+            app_settings.operating_mode.as_str(),
+            tier.as_str(),
+            perf.as_str()
+        );
 
         let prev_sid = {
             let mut runtime = state
@@ -770,17 +918,15 @@ fn set_gaming_mode_manual(
 
         let opt_note = apply_validated_optimizations(&state, &session_id, tier, perf, focus_on);
 
-        state
-            .db
-            .record_audit(
-                "GamingMode",
-                "ActivateManual",
-                &target_name,
-                Some("Inactive"),
-                Some("Active"),
-                &format!("{} {}", policy.reason, opt_note),
-            )
-            .map_err(|e| e.to_string())?;
+        record_runtime_audit(
+            &state,
+            "OperatingMode",
+            "ActivateManual",
+            &target_name,
+            Some("Inactive"),
+            Some("Active"),
+            &format!("{} {}", policy.reason, opt_note),
+        );
         let _ = sync_foreground_priority(&state);
     } else {
         release_foreground_priority(&state);
@@ -796,22 +942,17 @@ fn set_gaming_mode_manual(
         };
         let reports = restore_session_snapshots(&state, ending_sid.as_deref());
         if let Some(log) = maybe_log {
-            state
-                .db
-                .record_session_log(&log)
-                .map_err(|e| e.to_string())?;
+            record_runtime_session(&state, log);
         }
-        state
-            .db
-            .record_audit(
-                "GamingMode",
-                "RestoreManual",
-                "System",
-                Some("Active"),
-                Some("Inactive"),
-                &format!("Restored session state ({} snapshot(s) evaluated)", reports.len()),
-            )
-            .map_err(|e| e.to_string())?;
+        record_runtime_audit(
+            &state,
+            "OperatingMode",
+            "RestoreManual",
+            "System",
+            Some("Active"),
+            Some("Inactive"),
+            &format!("Restored session state ({} snapshot(s) evaluated)", reports.len()),
+        );
     }
 
     sync_overlay_from_state(&app, &state);
@@ -831,17 +972,15 @@ fn suspend_gaming_mode(
             .map_err(|_| "Runtime lock poisoned".to_string())?;
         runtime.session.suspend_session()?;
     }
-    state
-        .db
-        .record_audit(
-            "GamingMode",
-            "SuspendSession",
-            "System",
-            Some("Active"),
-            Some("Suspended"),
-            "Session paused by user",
-        )
-        .map_err(|e| e.to_string())?;
+    record_runtime_audit(
+        &state,
+        "OperatingMode",
+        "SuspendSession",
+        "System",
+        Some("Active"),
+        Some("Suspended"),
+        "Session paused by user",
+    );
     sync_overlay_from_state(&app, &state);
     build_cockpit_payload(&state)
 }
@@ -858,17 +997,15 @@ fn resume_gaming_mode(
             .map_err(|_| "Runtime lock poisoned".to_string())?;
         runtime.session.resume_session()?;
     }
-    state
-        .db
-        .record_audit(
-            "GamingMode",
-            "ResumeSession",
-            "System",
-            Some("Suspended"),
-            Some("Active"),
-            "Session resumed by user",
-        )
-        .map_err(|e| e.to_string())?;
+    record_runtime_audit(
+        &state,
+        "OperatingMode",
+        "ResumeSession",
+        "System",
+        Some("Suspended"),
+        Some("Active"),
+        "Session resumed by user",
+    );
     let _ = sync_foreground_priority(&state);
     sync_overlay_from_state(&app, &state);
     build_cockpit_payload(&state)
@@ -889,7 +1026,8 @@ fn respond_hybrid_detection(
                 .map_err(|_| "Runtime lock poisoned".to_string())?;
             runtime.session.dismissed_hybrid_games.insert(game_id.clone());
         }
-        let _ = state.db.record_audit(
+        record_runtime_audit(
+            &state,
             "GameDetectionEngine",
             "HybridDismissed",
             &game_id,
@@ -930,17 +1068,15 @@ fn request_graceful_close_app(
     let outcome = state
         .background
         .request_graceful_close(pid, &protected_apps, active_pid)?;
-    state
-        .db
-        .record_audit(
-            "BackgroundAppManager",
-            "RequestGracefulClose",
-            &outcome.process_name,
-            Some(&format!("PID {pid}")),
-            None,
-            &outcome.message,
-        )
-        .map_err(|e| e.to_string())?;
+    record_runtime_audit(
+        &state,
+        "BackgroundAppManager",
+        "RequestGracefulClose",
+        &outcome.process_name,
+        Some(&format!("PID {pid}")),
+        None,
+        &outcome.message,
+    );
     Ok(outcome)
 }
 
@@ -958,17 +1094,15 @@ fn dismiss_pending_snapshots(state: State<'_, AppState>) -> Result<(), String> {
             .db
             .update_snapshot_status(&snap.id, "SkippedUserModified")
             .map_err(|e| e.to_string())?;
-        state
-            .db
-            .record_audit(
-                "RecoveryManager",
-                "DismissPendingSnapshot",
-                &snap.target_setting,
-                Some("Active"),
-                Some("SkippedUserModified"),
-                "User chose to keep current Windows configuration",
-            )
-            .map_err(|e| e.to_string())?;
+        record_runtime_audit(
+            &state,
+            "RecoveryManager",
+            "DismissPendingSnapshot",
+            &snap.target_setting,
+            Some("Active"),
+            Some("SkippedUserModified"),
+            "User chose to keep current Windows configuration",
+        );
     }
     Ok(())
 }
@@ -1005,10 +1139,14 @@ fn list_audit_logs(
     state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Result<Vec<AuditLogEntry>, String> {
-    state
-        .db
-        .list_audit_logs(limit.unwrap_or(50))
-        .map_err(|e| e.to_string())
+    let max = limit.unwrap_or(50);
+    let mut combined = state.db.list_audit_logs(20).map_err(|e| e.to_string())?;
+    if let Ok(runtime) = state.runtime.lock() {
+        combined.extend(runtime.audit_history.iter().cloned());
+    }
+    combined.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+    combined.truncate(max);
+    Ok(combined)
 }
 
 #[tauri::command]
@@ -1016,15 +1154,22 @@ fn list_session_logs(
     state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Result<Vec<SessionLogEntry>, String> {
-    state
-        .db
-        .list_session_logs(limit.unwrap_or(50))
-        .map_err(|e| e.to_string())
+    let max = limit.unwrap_or(25);
+    let runtime = state
+        .runtime
+        .lock()
+        .map_err(|_| "Runtime lock poisoned".to_string())?;
+    Ok(runtime.session_history.iter().take(max).cloned().collect())
 }
 
 #[tauri::command]
 fn get_database_health(state: State<'_, AppState>) -> Result<DatabaseHealthReport, String> {
     state.db.health_report().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn compact_database(state: State<'_, AppState>) -> Result<DatabaseHealthReport, String> {
+    state.db.compact_database().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1070,9 +1215,10 @@ fn toggle_gaming_mode_background(app: &AppHandle, source: &str) {
         };
         let reports = restore_session_snapshots(&state, ending_sid.as_deref());
         if let Some(log) = maybe_log {
-            let _ = state.db.record_session_log(&log);
+            record_runtime_session(&state, log);
         }
-        let _ = state.db.record_audit(
+        record_runtime_audit(
+            &state,
             source,
             "RestoreManual",
             "System",
@@ -1095,14 +1241,24 @@ fn toggle_gaming_mode_background(app: &AppHandle, source: &str) {
         if !policy.allowed {
             return;
         }
-        let profile_label = format!("Standard / {}", app_settings.default_performance_profile.as_str());
+        let eff_perf = effective_performance_profile(&app_settings, None);
+        let target_name = if app_settings.operating_mode == OperatingMode::Efficiency {
+            "Light Mode (Efficiency)".to_string()
+        } else {
+            "System Profile".to_string()
+        };
+        let profile_label = format!(
+            "{} / Standard / {}",
+            app_settings.operating_mode.as_str(),
+            eff_perf.as_str()
+        );
         let sid = {
             let Ok(mut runtime) = state.runtime.lock() else {
                 return;
             };
             let Ok(id) = runtime.session.begin_session(
                 None,
-                "System Profile".to_string(),
+                target_name.clone(),
                 profile_label,
                 None,
             ) else {
@@ -1115,13 +1271,14 @@ fn toggle_gaming_mode_background(app: &AppHandle, source: &str) {
             &state,
             &sid,
             SafetyTier::Standard,
-            app_settings.default_performance_profile,
+            eff_perf,
             app_settings.focus_dnd_enabled,
         );
-        let _ = state.db.record_audit(
+        record_runtime_audit(
+            &state,
             source,
             "ActivateManual",
-            "System Profile",
+            &target_name,
             Some("Inactive"),
             Some("Active"),
             &format!("{} {}", policy.reason, opt_note),
@@ -1131,6 +1288,63 @@ fn toggle_gaming_mode_background(app: &AppHandle, source: &str) {
 
     sync_overlay_from_state(app, &state);
     let _ = app.emit("achlys-state-changed", ());
+}
+
+fn toggle_operating_mode_background(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let Ok(mut settings) = state.db.get_app_settings() else {
+        return;
+    };
+    let prev_mode = settings.operating_mode;
+    settings.operating_mode = match settings.operating_mode {
+        OperatingMode::Gaming => OperatingMode::Efficiency,
+        OperatingMode::Efficiency => OperatingMode::Gaming,
+    };
+    if let Ok(saved) = state.db.update_app_settings(&settings) {
+        let active_session = state
+            .runtime
+            .lock()
+            .ok()
+            .and_then(|r| {
+                if r.session.state == GamingModeState::Active {
+                    r.session
+                        .session_id
+                        .clone()
+                        .map(|sid| (sid, r.session.active_game_id.clone()))
+                } else {
+                    None
+                }
+            });
+        if let Some((sid, active_gid)) = active_session {
+            release_foreground_priority(&state);
+            let _ = restore_session_snapshots(&state, Some(&sid));
+            let games = state.db.list_games().unwrap_or_default();
+            let selected = active_gid
+                .as_ref()
+                .and_then(|id| games.iter().find(|g| &g.id == id));
+            let tier = selected
+                .map(|g| g.safety_tier)
+                .unwrap_or(SafetyTier::Standard);
+            let perf = effective_performance_profile(&saved, selected);
+            let focus_on =
+                saved.focus_dnd_enabled && selected.map(|g| g.focus_enabled).unwrap_or(true);
+            let note = apply_validated_optimizations(&state, &sid, tier, perf, focus_on);
+            record_runtime_audit(
+                &state,
+                "OperatingMode",
+                "TraySwitchMode",
+                saved.operating_mode.as_str(),
+                Some(prev_mode.as_str()),
+                Some(saved.operating_mode.as_str()),
+                &note,
+            );
+        }
+        let _ = sync_foreground_priority(&state);
+        sync_overlay_from_state(app, &state);
+        let _ = app.emit("achlys-state-changed", ());
+    }
 }
 
 fn toggle_focus_boost_background(app: &AppHandle) {
@@ -1181,7 +1395,7 @@ fn shutdown_and_restore_all(app: &AppHandle) {
             let _ = restore_session_snapshots(&state, Some(&active_sid));
         }
         if let Some(log) = maybe_log {
-            let _ = state.db.record_session_log(&log);
+            record_runtime_session(&state, log);
         }
     }
 }
@@ -1256,6 +1470,9 @@ pub fn run() {
             saw_active_game_process: false,
             last_detected_game: None,
             foreground_app: None,
+            efficiency_active_count: 0,
+            session_history: VecDeque::new(),
+            audit_history: VecDeque::new(),
         }),
     };
 
@@ -1271,16 +1488,17 @@ pub fn run() {
             }
 
             // Build Windows System Tray menu for instant background access without keeping the main window open.
-            if let (Ok(open_item), Ok(mode_item), Ok(focus_item), Ok(overlay_item), Ok(quit_item)) = (
+            if let (Ok(open_item), Ok(mode_item), Ok(switch_item), Ok(focus_item), Ok(overlay_item), Ok(quit_item)) = (
                 MenuItem::with_id(app, "open", "Open Achlys Cockpit", true, None::<&str>),
-                MenuItem::with_id(app, "toggle_mode", "Toggle Achlys Mode (Alt+Shift+A)", true, None::<&str>),
+                MenuItem::with_id(app, "toggle_mode", "Toggle Achlys Session (Alt+Shift+A)", true, None::<&str>),
+                MenuItem::with_id(app, "switch_op_mode", "Switch Mode: Gaming / Light (Efficiency)", true, None::<&str>),
                 MenuItem::with_id(app, "toggle_focus", "Toggle Foreground Focus Boost", true, None::<&str>),
                 MenuItem::with_id(app, "toggle_overlay", "Toggle Transparent Overlay HUD", true, None::<&str>),
                 MenuItem::with_id(app, "quit", "Exit & Restore System State", true, None::<&str>),
             ) {
                 if let Ok(menu) = Menu::with_items(
                     app,
-                    &[&open_item, &mode_item, &focus_item, &overlay_item, &quit_item],
+                    &[&open_item, &mode_item, &switch_item, &focus_item, &overlay_item, &quit_item],
                 ) {
                     let mut tray_builder = TrayIconBuilder::new()
                         .menu(&menu)
@@ -1289,6 +1507,7 @@ pub fn run() {
                         .on_menu_event(|app_handle, event| match event.id.as_ref() {
                             "open" => show_main_window(app_handle),
                             "toggle_mode" => toggle_gaming_mode_background(app_handle, "SystemTray"),
+                            "switch_op_mode" => toggle_operating_mode_background(app_handle),
                             "toggle_focus" => toggle_focus_boost_background(app_handle),
                             "toggle_overlay" => toggle_overlay_background(app_handle),
                             "quit" => {
@@ -1382,6 +1601,7 @@ pub fn run() {
             list_audit_logs,
             list_session_logs,
             get_database_health,
+            compact_database,
             backup_database,
             reset_configuration,
         ])

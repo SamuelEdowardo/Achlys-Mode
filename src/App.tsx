@@ -40,6 +40,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   theme: 'dark',
   uiTheme: 'demon',
   launchOnStartup: false,
+  operatingMode: 'Gaming',
   defaultPerformanceProfile: 'Balanced',
   defaultActivationMode: 'Manual',
   refreshIntervalMs: 1000,
@@ -385,6 +386,13 @@ export function App() {
     return path;
   }
 
+  async function handleCompactDatabase(): Promise<DatabaseHealthReport> {
+    const report = await achlysApi.compactDatabase();
+    setDbHealth(report);
+    setAuditLogs(await achlysApi.listAuditLogs(50));
+    return report;
+  }
+
   async function handleResetConfiguration() {
     await achlysApi.resetConfiguration();
     await loadAll();
@@ -482,6 +490,7 @@ export function App() {
           onToggleTheme={handleToggleTheme}
           onSelectUiTheme={handleSelectUiTheme}
           onBackupDatabase={handleBackupDatabase}
+          onCompactDatabase={handleCompactDatabase}
           onRefreshHealth={async () => setDbHealth(await achlysApi.getDatabaseHealth())}
           onResetConfiguration={handleResetConfiguration}
         />

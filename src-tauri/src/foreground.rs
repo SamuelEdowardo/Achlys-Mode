@@ -1,5 +1,8 @@
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
+
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use crate::background::BackgroundAppManager;
 use crate::models::{
@@ -36,6 +39,13 @@ const IGNORED_SHELL_PROCESSES: &[&str] = &[
     "applicationframehost.exe",
     "lockapp.exe",
     "taskmgr.exe",
+    "conhost.exe",
+    "dllhost.exe",
+    "dashost.exe",
+    "wmiprvse.exe",
+    "spoolsv.exe",
+    "msiexec.exe",
+    "trustedinstaller.exe",
 ];
 
 #[derive(Debug, Clone)]
@@ -45,6 +55,16 @@ struct ActivePriorityLease {
     display_name: String,
     original_priority: u32,
     applied_priority: u32,
+}
+
+#[derive(Debug, Clone)]
+struct ActiveEfficiencyLease {
+    pid: u32,
+    original_priority: u32,
+    applied_priority: u32,
+    orig_eco_control_mask: u32,
+    orig_eco_state_mask: u32,
+    applied_ecoqos: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,10 +132,41 @@ pub fn evaluate_priority_eligibility(
     (SafetyTier::Standard, PriorityEligibility::Eligible)
 }
 
+/// Evaluates whether a running process qualifies for reversible Efficiency Mode throttling.
+pub fn evaluate_efficiency_eligibility(
+    process_name: &str,
+    exe_path: &str,
+    category: AppCategory,
+    matched_game: Option<&GameEntry>,
+    excluded_processes: &[String],
+) -> (SafetyTier, PriorityEligibility) {
+    let lower_name = process_name.trim().to_ascii_lowercase();
+    if !lower_name.ends_with(".exe") || IGNORED_SHELL_PROCESSES.iter().any(|p| *p == lower_name) {
+        return (SafetyTier::Standard, PriorityEligibility::MonitorOnlySystem);
+    }
+    evaluate_priority_eligibility(
+        process_name,
+        exe_path,
+        category,
+        matched_game,
+        SafetyTier::Standard,
+        excluded_processes,
+    )
+}
+
 /// Promotes Normal or BelowNormal foreground processes to AboveNormal without touching High/Realtime.
 pub fn compute_promoted_priority(current_priority: u32) -> Option<u32> {
     if current_priority == PRIORITY_NORMAL || current_priority == PRIORITY_BELOW_NORMAL {
         Some(PRIORITY_ABOVE_NORMAL)
+    } else {
+        None
+    }
+}
+
+/// Lowers Normal or AboveNormal processes to BelowNormal for Efficiency Mode without overriding High/Realtime.
+pub fn compute_efficiency_priority(current_priority: u32) -> Option<u32> {
+    if current_priority == PRIORITY_NORMAL || current_priority == PRIORITY_ABOVE_NORMAL {
+        Some(PRIORITY_BELOW_NORMAL)
     } else {
         None
     }
@@ -165,6 +216,8 @@ pub struct ForegroundFocusEngine {
 
 struct ForegroundInner {
     active_lease: Option<ActivePriorityLease>,
+    efficiency_leases: HashMap<u32, ActiveEfficiencyLease>,
+    efficiency_sys: System,
     last_snapshot: Option<ForegroundFocusInfo>,
 }
 
@@ -173,16 +226,19 @@ impl ForegroundFocusEngine {
         Self {
             inner: Mutex::new(ForegroundInner {
                 active_lease: None,
+                efficiency_leases: HashMap::new(),
+                efficiency_sys: System::new(),
                 last_snapshot: None,
             }),
         }
     }
 
-    /// Synchronizes active foreground window focus with reversible AboveNormal priority when allowed.
+    /// Synchronizes active foreground window focus with reversible AboveNormal priority or inspects Efficiency state.
     pub fn sync_focus(
         &self,
         session_active: bool,
         prioritize_enabled: bool,
+        efficiency_mode: bool,
         session_safety_tier: SafetyTier,
         games: &[GameEntry],
         protected_apps: &[ProtectedApp],
@@ -193,13 +249,13 @@ impl ForegroundFocusEngine {
             return (None, events);
         };
 
-        if !session_active || !prioritize_enabled {
+        if !session_active || !prioritize_enabled || efficiency_mode {
             if let Some(lease) = guard.active_lease.take() {
                 if let Some(ev) = restore_lease_os(&lease) {
                     events.push(ev);
                 }
             }
-            if !session_active {
+            if !session_active && !efficiency_mode {
                 guard.last_snapshot = None;
                 return (None, events);
             }
@@ -238,6 +294,35 @@ impl ForegroundFocusEngine {
             .map(|g| g.display_name.clone())
             .unwrap_or_else(|| friendly_app_name(&process_name, &window_title));
 
+        if efficiency_mode {
+            let (priority_status, priority_applied) = if !session_active {
+                ("Standby".to_string(), false)
+            } else if eligibility != PriorityEligibility::Eligible {
+                (eligibility_label(&eligibility).to_string(), false)
+            } else if let Some(lease) = guard.efficiency_leases.get(&pid) {
+                let status = if lease.applied_ecoqos {
+                    "EfficiencyEcoQoS"
+                } else {
+                    "EfficiencyBelowNormal"
+                };
+                (status.to_string(), true)
+            } else {
+                ("EfficiencyPending".to_string(), false)
+            };
+            let info = ForegroundFocusInfo {
+                pid,
+                process_name,
+                display_name,
+                exe_path,
+                category,
+                safety_tier,
+                priority_status,
+                priority_applied,
+            };
+            guard.last_snapshot = Some(info.clone());
+            return (Some(info), events);
+        }
+
         if !session_active || !prioritize_enabled {
             let info = ForegroundFocusInfo {
                 pid,
@@ -263,13 +348,7 @@ impl ForegroundFocusEngine {
                     events.push(ev);
                 }
             }
-            let status_label = match eligibility {
-                PriorityEligibility::MonitorOnlySystem => "MonitorOnlySystem",
-                PriorityEligibility::MonitorOnlyProtected => "MonitorOnlyProtected",
-                PriorityEligibility::MonitorOnlyExcluded => "MonitorOnlyExcluded",
-                PriorityEligibility::MonitorOnlySafety => "MonitorOnlySafety",
-                PriorityEligibility::Eligible => "Eligible",
-            };
+            let status_label = eligibility_label(&eligibility);
             let info = ForegroundFocusInfo {
                 pid,
                 process_name,
@@ -345,6 +424,154 @@ impl ForegroundFocusEngine {
         }
         events
     }
+
+    /// Applies Windows Efficiency Mode (BelowNormal + EcoQoS) across eligible running apps including active windows.
+    pub fn sync_efficiency_sweep(
+        &self,
+        efficiency_active: bool,
+        games: &[GameEntry],
+        protected_apps: &[ProtectedApp],
+        excluded_processes: &[String],
+    ) -> (usize, Vec<LeaseEvent>) {
+        let mut events = Vec::new();
+        let Ok(mut guard) = self.inner.lock() else {
+            return (0, events);
+        };
+
+        if !efficiency_active {
+            if let Some(ev) = restore_efficiency_leases_inner(&mut guard.efficiency_leases) {
+                events.push(ev);
+            }
+            return (0, events);
+        }
+
+        if let Some(lease) = guard.active_lease.take() {
+            if let Some(ev) = restore_lease_os(&lease) {
+                events.push(ev);
+            }
+        }
+
+        guard.efficiency_sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+        );
+
+        let self_pid = std::process::id();
+        let mut alive_pids = HashSet::new();
+        let mut candidates: Vec<u32> = Vec::new();
+
+        for (pid, proc_info) in guard.efficiency_sys.processes() {
+            let pid_u32 = pid.as_u32();
+            if pid_u32 == 0 || pid_u32 == self_pid {
+                continue;
+            }
+            alive_pids.insert(pid_u32);
+            if guard.efficiency_leases.contains_key(&pid_u32) {
+                continue;
+            }
+
+            let process_name = proc_info.name().to_string_lossy().into_owned();
+            let exe_path = proc_info
+                .exe()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let category = BackgroundAppManager::classify_process(&process_name, protected_apps);
+            let lower_proc = process_name.to_ascii_lowercase();
+            let norm_exe = exe_path.replace('/', "\\").to_ascii_lowercase();
+            let matched_game = games.iter().find(|g| {
+                let norm_g = g.exe_path.trim().replace('/', "\\").to_ascii_lowercase();
+                (!norm_exe.is_empty() && norm_exe == norm_g)
+                    || g.exe_path
+                        .to_ascii_lowercase()
+                        .ends_with(&format!("\\{lower_proc}"))
+            });
+
+            let (_, eligibility) = evaluate_efficiency_eligibility(
+                &process_name,
+                &exe_path,
+                category,
+                matched_game,
+                excluded_processes,
+            );
+            if eligibility == PriorityEligibility::Eligible {
+                candidates.push(pid_u32);
+            }
+        }
+
+        guard.efficiency_leases.retain(|pid, _| alive_pids.contains(pid));
+
+        let mut newly_throttled = 0usize;
+        for pid_u32 in candidates {
+            if let Some(lease) = apply_efficiency_os(pid_u32) {
+                guard.efficiency_leases.insert(pid_u32, lease);
+                newly_throttled += 1;
+            }
+        }
+
+        let total = guard.efficiency_leases.len();
+        if newly_throttled > 0 {
+            events.push(LeaseEvent {
+                action: "EfficiencySweepApply".to_string(),
+                target: format!("{total} active processes"),
+                before_state: Some("StandardQoS".to_string()),
+                after_state: Some("EfficiencyEcoQoS".to_string()),
+                outcome: format!(
+                    "Applied Windows Efficiency Mode (EcoQoS / BelowNormal) to {newly_throttled} additional process(es); {total} total throttled safely."
+                ),
+            });
+        }
+
+        (total, events)
+    }
+
+    pub fn restore_efficiency_leases(&self) -> Vec<LeaseEvent> {
+        let mut events = Vec::new();
+        if let Ok(mut guard) = self.inner.lock() {
+            if let Some(ev) = restore_efficiency_leases_inner(&mut guard.efficiency_leases) {
+                events.push(ev);
+            }
+        }
+        events
+    }
+}
+
+fn eligibility_label(eligibility: &PriorityEligibility) -> &'static str {
+    match eligibility {
+        PriorityEligibility::MonitorOnlySystem => "MonitorOnlySystem",
+        PriorityEligibility::MonitorOnlyProtected => "MonitorOnlyProtected",
+        PriorityEligibility::MonitorOnlyExcluded => "MonitorOnlyExcluded",
+        PriorityEligibility::MonitorOnlySafety => "MonitorOnlySafety",
+        PriorityEligibility::Eligible => "Eligible",
+    }
+}
+
+fn restore_efficiency_leases_inner(
+    leases: &mut HashMap<u32, ActiveEfficiencyLease>,
+) -> Option<LeaseEvent> {
+    if leases.is_empty() {
+        return None;
+    }
+    let drained: Vec<ActiveEfficiencyLease> = leases.drain().map(|(_, v)| v).collect();
+    let total = drained.len();
+    let mut restored = 0usize;
+    let mut skipped = 0usize;
+    for lease in &drained {
+        match restore_efficiency_os(lease) {
+            Some(true) => restored += 1,
+            Some(false) => skipped += 1,
+            None => {}
+        }
+    }
+    Some(LeaseEvent {
+        action: "EfficiencySweepRestore".to_string(),
+        target: format!("{total} throttled processes"),
+        before_state: Some("EfficiencyEcoQoS".to_string()),
+        after_state: Some("ConditionalRestore".to_string()),
+        outcome: format!(
+            "Conditionally restored {restored} process(es) from Efficiency Mode (skipped {skipped} user-modified/protected)."
+        ),
+    })
 }
 
 #[cfg(windows)]
@@ -589,6 +816,210 @@ fn restore_lease_os(_lease: &ActivePriorityLease) -> Option<LeaseEvent> {
     None
 }
 
+#[cfg(windows)]
+fn apply_efficiency_os(pid: u32) -> Option<ActiveEfficiencyLease> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        GetPriorityClass, GetProcessInformation, OpenProcess, ProcessPowerThrottling,
+        SetPriorityClass, SetProcessInformation, PROCESS_CREATION_FLAGS,
+        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SET_INFORMATION,
+    };
+
+    let Ok(handle) = (unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION,
+            false,
+            pid,
+        )
+    }) else {
+        return None;
+    };
+
+    let original_priority = unsafe { GetPriorityClass(handle) };
+    if original_priority == 0 {
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        return None;
+    }
+
+    let mut applied_priority = original_priority;
+    if let Some(target_priority) = compute_efficiency_priority(original_priority) {
+        if unsafe { SetPriorityClass(handle, PROCESS_CREATION_FLAGS(target_priority)) }.is_ok() {
+            let verified = unsafe { GetPriorityClass(handle) };
+            if verified == target_priority {
+                applied_priority = verified;
+            }
+        }
+    }
+
+    let mut orig_eco = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: 0,
+        StateMask: 0,
+    };
+    let read_eco_ok = unsafe {
+        GetProcessInformation(
+            handle,
+            ProcessPowerThrottling,
+            (&mut orig_eco as *mut PROCESS_POWER_THROTTLING_STATE).cast(),
+            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        )
+    }
+    .is_ok();
+
+    let already_eco = read_eco_ok && (orig_eco.StateMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED) != 0;
+    let mut applied_ecoqos = false;
+    if !already_eco {
+        let target_eco = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        };
+        if unsafe {
+            SetProcessInformation(
+                handle,
+                ProcessPowerThrottling,
+                (&target_eco as *const PROCESS_POWER_THROTTLING_STATE).cast(),
+                std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+            )
+        }
+        .is_ok()
+        {
+            applied_ecoqos = true;
+        }
+    }
+
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+
+    if applied_priority == original_priority && !applied_ecoqos {
+        return None;
+    }
+
+    Some(ActiveEfficiencyLease {
+        pid,
+        original_priority,
+        applied_priority,
+        orig_eco_control_mask: if read_eco_ok { orig_eco.ControlMask } else { 0 },
+        orig_eco_state_mask: if read_eco_ok { orig_eco.StateMask } else { 0 },
+        applied_ecoqos,
+    })
+}
+
+#[cfg(not(windows))]
+fn apply_efficiency_os(_pid: u32) -> Option<ActiveEfficiencyLease> {
+    None
+}
+
+#[cfg(windows)]
+fn restore_efficiency_os(lease: &ActiveEfficiencyLease) -> Option<bool> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        GetPriorityClass, GetProcessInformation, OpenProcess, ProcessPowerThrottling,
+        SetPriorityClass, SetProcessInformation, PROCESS_CREATION_FLAGS,
+        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SET_INFORMATION,
+    };
+
+    let Ok(handle) = (unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION,
+            false,
+            lease.pid,
+        )
+    }) else {
+        return None;
+    };
+
+    let mut did_restore = false;
+    let mut skipped_user_mod = false;
+
+    if lease.applied_priority != lease.original_priority {
+        let current_prio = unsafe { GetPriorityClass(handle) };
+        if current_prio != 0 {
+            match should_restore_priority(lease.applied_priority, current_prio) {
+                RollbackCheck::RestoreOriginal => {
+                    if unsafe {
+                        SetPriorityClass(handle, PROCESS_CREATION_FLAGS(lease.original_priority))
+                    }
+                    .is_ok()
+                    {
+                        did_restore = true;
+                    }
+                }
+                RollbackCheck::SkippedUserModified => {
+                    skipped_user_mod = true;
+                }
+            }
+        }
+    }
+
+    if lease.applied_ecoqos {
+        let mut current_eco = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: 0,
+            StateMask: 0,
+        };
+        let read_ok = unsafe {
+            GetProcessInformation(
+                handle,
+                ProcessPowerThrottling,
+                (&mut current_eco as *mut PROCESS_POWER_THROTTLING_STATE).cast(),
+                std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+            )
+        }
+        .is_ok();
+
+        let still_ours = !read_ok
+            || ((current_eco.ControlMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED) != 0
+                && (current_eco.StateMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED) != 0);
+
+        if still_ours {
+            let restore_eco = PROCESS_POWER_THROTTLING_STATE {
+                Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                ControlMask: lease.orig_eco_control_mask,
+                StateMask: lease.orig_eco_state_mask,
+            };
+            if unsafe {
+                SetProcessInformation(
+                    handle,
+                    ProcessPowerThrottling,
+                    (&restore_eco as *const PROCESS_POWER_THROTTLING_STATE).cast(),
+                    std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+                )
+            }
+            .is_ok()
+            {
+                did_restore = true;
+            }
+        } else {
+            skipped_user_mod = true;
+        }
+    }
+
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+
+    if skipped_user_mod && !did_restore {
+        Some(false)
+    } else if did_restore {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+fn restore_efficiency_os(_lease: &ActiveEfficiencyLease) -> Option<bool> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -671,5 +1102,55 @@ mod tests {
             should_restore_priority(PRIORITY_ABOVE_NORMAL, PRIORITY_HIGH),
             RollbackCheck::SkippedUserModified
         );
+    }
+
+    #[test]
+    fn efficiency_mode_lowers_eligible_apps_including_focused_and_skips_protected() {
+        assert_eq!(
+            compute_efficiency_priority(PRIORITY_NORMAL),
+            Some(PRIORITY_BELOW_NORMAL)
+        );
+        assert_eq!(
+            compute_efficiency_priority(PRIORITY_ABOVE_NORMAL),
+            Some(PRIORITY_BELOW_NORMAL)
+        );
+        assert_eq!(compute_efficiency_priority(PRIORITY_BELOW_NORMAL), None);
+        assert_eq!(compute_efficiency_priority(PRIORITY_HIGH), None);
+
+        let (_, chrome_elig) = evaluate_efficiency_eligibility(
+            "chrome.exe",
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            AppCategory::BackgroundApps,
+            None,
+            &[],
+        );
+        assert_eq!(chrome_elig, PriorityEligibility::Eligible);
+
+        let (_, discord_elig) = evaluate_efficiency_eligibility(
+            "discord.exe",
+            "C:\\Users\\demo\\AppData\\Local\\Discord\\Discord.exe",
+            AppCategory::ProtectedApps,
+            None,
+            &[],
+        );
+        assert_eq!(discord_elig, PriorityEligibility::MonitorOnlyProtected);
+
+        let (_, shell_elig) = evaluate_efficiency_eligibility(
+            "conhost.exe",
+            "C:\\Windows\\System32\\conhost.exe",
+            AppCategory::UnknownApps,
+            None,
+            &[],
+        );
+        assert_eq!(shell_elig, PriorityEligibility::MonitorOnlySystem);
+
+        let (_, val_elig) = evaluate_efficiency_eligibility(
+            "VALORANT-Win64-Shipping.exe",
+            "C:\\Riot Games\\VALORANT\\live\\VALORANT-Win64-Shipping.exe",
+            AppCategory::UnknownApps,
+            None,
+            &[],
+        );
+        assert_eq!(val_elig, PriorityEligibility::MonitorOnlySafety);
     }
 }

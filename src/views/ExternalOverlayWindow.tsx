@@ -101,6 +101,11 @@ export function ExternalOverlayWindow() {
         <span className="text-[10px] font-semibold tracking-wider" style={{ color: hudAccent }}>
           ACHLYS OVERLAY
         </span>
+        {payload?.status === 'Enabled' && payload.operatingMode === 'Efficiency' && (
+          <span className="text-[10px] font-mono-data font-semibold" style={{ color: '#A7F3D0' }}>
+            [ECO {payload.efficiencyActiveCount}]
+          </span>
+        )}
         {(payload?.activeGameName || payload?.foregroundAppName) && payload.status === 'Enabled' && (
           <span
             className="text-[10px] font-mono-data truncate max-w-[115px]"

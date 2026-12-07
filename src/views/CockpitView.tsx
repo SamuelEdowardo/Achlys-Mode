@@ -149,6 +149,8 @@ export function CockpitView({
 
   const metrics = status?.latestMetrics;
   const elapsed = formatElapsed(status?.sessionStartedAt ?? null, nowMs);
+  const activeOperatingMode = status?.operatingMode ?? appSettings.operatingMode;
+  const isEfficiencyMode = activeOperatingMode === 'Efficiency';
   const cockpitKickerBySkin: Record<string, string> = {
     demon: 'ABYSS // SESSION CORE',
     futuristic: 'CYBER // SESSION CORE',
@@ -294,10 +296,10 @@ export function CockpitView({
         className="telemetry-frame p-5 sm:p-6 flex flex-col gap-5"
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex flex-col gap-2 min-w-0">
+          <div className="flex flex-col gap-2.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <h2 id="session-strip-heading" className="m-0 text-base font-semibold">
-                Gaming Mode Session
+                {isEfficiencyMode ? 'Light Mode Session' : 'Gaming Mode Session'}
               </h2>
               <StatusBadge tone={stateTone(currentState)} label={currentState} />
               {elapsed && (
@@ -306,14 +308,62 @@ export function CockpitView({
                 </span>
               )}
             </div>
+            <div
+              className="flex flex-wrap items-center gap-2"
+              role="group"
+              aria-label="Operating Mode"
+            >
+              <button
+                type="button"
+                aria-pressed={!isEfficiencyMode}
+                disabled={submitting}
+                onClick={() =>
+                  void runAction(() =>
+                    onUpdateSettings({ ...appSettings, operatingMode: 'Gaming' })
+                  )
+                }
+                className="min-h-[44px] px-3.5 py-2 border text-xs font-semibold transition-colors"
+                style={{
+                  borderRadius: 'var(--radius-sm)',
+                  borderColor: !isEfficiencyMode ? 'var(--accent-text)' : 'var(--border-control)',
+                  backgroundColor: !isEfficiencyMode ? 'var(--bg-nav-active)' : 'var(--bg-canvas)',
+                  color: !isEfficiencyMode ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                Gaming Mode
+              </button>
+              <button
+                type="button"
+                aria-pressed={isEfficiencyMode}
+                disabled={submitting}
+                onClick={() =>
+                  void runAction(() =>
+                    onUpdateSettings({ ...appSettings, operatingMode: 'Efficiency' })
+                  )
+                }
+                className="min-h-[44px] px-3.5 py-2 border text-xs font-semibold transition-colors"
+                style={{
+                  borderRadius: 'var(--radius-sm)',
+                  borderColor: isEfficiencyMode ? 'var(--accent-text)' : 'var(--border-control)',
+                  backgroundColor: isEfficiencyMode ? 'var(--bg-nav-active)' : 'var(--bg-canvas)',
+                  color: isEfficiencyMode ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                Light Mode (Efficiency)
+              </button>
+            </div>
             <p className="m-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
-              {status?.activeGame
-                ? `Active target: ${status.activeGame.displayName} (${status.activeGame.performanceProfile})`
-                : isActiveOrRecoverable
-                  ? 'Active target: Manual Focus Session (works without a game running)'
-                  : status?.detectedGame
-                    ? `Running process detected: ${status.detectedGame.displayName} (PID ${status.detectedGame.pid})`
-                    : 'No game required. Activate manually to prioritize any focused app window.'}
+              {isEfficiencyMode
+                ? isActiveOrRecoverable
+                  ? `Efficiency Scope: ${status?.efficiencyActiveCount ?? 0} running app(s) slowed safely, including active windows. Protected Apps stay untouched.`
+                  : 'Switches Windows to Eco power plan and lowers non-protected running apps (including open windows) to Efficiency Mode.'
+                : status?.activeGame
+                  ? `Active target: ${status.activeGame.displayName} (${status.activeGame.performanceProfile})`
+                  : isActiveOrRecoverable
+                    ? 'Active target: Manual Focus Session (works without a game running)'
+                    : status?.detectedGame
+                      ? `Running process detected: ${status.detectedGame.displayName} (PID ${status.detectedGame.pid})`
+                      : 'No game required. Activate manually to prioritize any focused app window.'}
             </p>
             {isActiveOrRecoverable && (
               <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -428,7 +478,9 @@ export function CockpitView({
                   ? 'Validating...'
                   : isActiveOrRecoverable
                     ? 'Restore System State'
-                    : 'Activate Gaming Mode'}
+                    : isEfficiencyMode
+                      ? 'Activate Light Mode'
+                      : 'Activate Gaming Mode'}
               </span>
             </button>
           </div>

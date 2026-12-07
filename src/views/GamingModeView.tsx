@@ -8,11 +8,25 @@ import type {
   AppSettings,
   BackgroundProcessItem,
   GracefulCloseOutcome,
+  OperatingMode,
   PerformanceProfile,
   ProtectedApp,
   RecoveryReportItem,
   SystemSnapshot,
 } from '../types/achlys';
+
+const OPERATING_MODES: { value: OperatingMode; label: string; hint: string }[] = [
+  {
+    value: 'Gaming',
+    label: 'Gaming Mode',
+    hint: 'Applies your Performance Profile power plan and promotes active foreground apps to AboveNormal.',
+  },
+  {
+    value: 'Efficiency',
+    label: 'Light Mode (Efficiency)',
+    hint: 'Applies Windows Eco power plan and lowers eligible open & background apps via EcoQoS (Protected Apps stay untouched).',
+  },
+];
 
 interface GamingModeViewProps {
   settings: AppSettings;
@@ -188,6 +202,42 @@ export function GamingModeView({
                     <span className="text-sm font-medium">{mode.label}</span>
                     <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
                       {mode.hint}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+
+        <fieldset className="border-0 m-0 p-0 flex flex-col gap-2">
+          <legend className="text-xs font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+            Operating Mode
+          </legend>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {OPERATING_MODES.map((op) => {
+              const checked = settings.operatingMode === op.value;
+              return (
+                <label
+                  key={op.value}
+                  className="p-3 border flex items-start gap-2.5"
+                  style={{
+                    borderRadius: 'var(--radius-sm)',
+                    borderColor: checked ? 'var(--accent-text)' : 'var(--border-control)',
+                    backgroundColor: checked ? 'var(--bg-nav-active)' : 'var(--bg-canvas)',
+                  }}
+                >
+                  <input
+                    type="radio"
+                    name="operating-mode"
+                    checked={checked}
+                    onChange={() => onUpdateSettings({ ...settings, operatingMode: op.value })}
+                    className="mt-1"
+                  />
+                  <span className="flex flex-col gap-0.5">
+                    <span className="text-sm font-medium">{op.label}</span>
+                    <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {op.hint}
                     </span>
                   </span>
                 </label>

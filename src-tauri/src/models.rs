@@ -107,6 +107,28 @@ impl ActivationMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OperatingMode {
+    Gaming,
+    Efficiency,
+}
+
+impl OperatingMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            OperatingMode::Gaming => "Gaming",
+            OperatingMode::Efficiency => "Efficiency",
+        }
+    }
+
+    pub fn from_str_lossy(value: &str) -> Self {
+        match value {
+            "Efficiency" => OperatingMode::Efficiency,
+            _ => OperatingMode::Gaming,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AppCategory {
     ProtectedApps,
     EssentialSystem,
@@ -205,6 +227,7 @@ pub struct AppSettings {
     pub theme: String,
     pub ui_theme: String,
     pub launch_on_startup: bool,
+    pub operating_mode: OperatingMode,
     pub default_performance_profile: PerformanceProfile,
     pub default_activation_mode: ActivationMode,
     pub refresh_interval_ms: u32,
@@ -313,6 +336,7 @@ pub struct SystemMetricsSample {
 pub struct DatabaseHealthReport {
     pub db_path: String,
     pub schema_version: u32,
+    pub db_size_bytes: u64,
     pub integrity_ok: bool,
     pub integrity_message: String,
     pub corruption_recovered: bool,
@@ -376,6 +400,8 @@ pub struct ForegroundFocusInfo {
 #[serde(rename_all = "camelCase")]
 pub struct OverlayWindowPayload {
     pub status: OverlayStatus,
+    pub operating_mode: OperatingMode,
+    pub efficiency_active_count: usize,
     pub settings: OverlaySettings,
     pub metrics: SystemMetricsSample,
     pub active_game_name: Option<String>,
@@ -388,6 +414,8 @@ pub struct OverlayWindowPayload {
 #[serde(rename_all = "camelCase")]
 pub struct CockpitStatusPayload {
     pub gaming_mode_state: GamingModeState,
+    pub operating_mode: OperatingMode,
+    pub efficiency_active_count: usize,
     pub active_game: Option<GameEntry>,
     pub detected_game: Option<DetectedGameInfo>,
     pub foreground_app: Option<ForegroundFocusInfo>,

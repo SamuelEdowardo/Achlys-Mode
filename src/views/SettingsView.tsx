@@ -52,6 +52,7 @@ interface SettingsViewProps {
   onToggleTheme: () => void;
   onSelectUiTheme: (skin: UiThemePreset) => void;
   onBackupDatabase: () => Promise<string>;
+  onCompactDatabase: () => Promise<DatabaseHealthReport>;
   onRefreshHealth: () => Promise<void>;
   onResetConfiguration: () => Promise<void>;
 }
@@ -65,12 +66,27 @@ export function SettingsView({
   onToggleTheme,
   onSelectUiTheme,
   onBackupDatabase,
+  onCompactDatabase,
   onRefreshHealth,
   onResetConfiguration,
 }: SettingsViewProps) {
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [working, setWorking] = useState(false);
+
+  async function handleCompact() {
+    setWorking(true);
+    setBackupMessage(null);
+    try {
+      const report = await onCompactDatabase();
+      const kib = (report.dbSizeBytes / 1024).toFixed(1);
+      setBackupMessage(`Compacted settings-only database: ${kib} KiB.`);
+    } catch (err) {
+      setBackupMessage(`Compact failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setWorking(false);
+    }
+  }
 
   async function handleBackup() {
     setWorking(true);
@@ -355,7 +371,8 @@ export function SettingsView({
           </span>
           {dbHealth && (
             <span>
-              Schema v{dbHealth.schemaVersion} ({dbHealth.integrityMessage})
+              Schema v{dbHealth.schemaVersion} | {(dbHealth.dbSizeBytes / 1024).toFixed(1)} KiB
+              {' '}(Settings-only store; session history kept in memory | {dbHealth.integrityMessage})
             </span>
           )}
           {dbHealth?.recoveryNotice && (
@@ -364,6 +381,9 @@ export function SettingsView({
         </div>
 
         <div className="flex flex-wrap gap-2.5">
+          <button type="button" onClick={handleCompact} disabled={working} className="btn-secondary">
+            Compact Database
+          </button>
           <button type="button" onClick={handleBackup} disabled={working} className="btn-secondary">
             Backup Database
           </button>

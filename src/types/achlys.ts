@@ -1,5 +1,6 @@
 export type SafetyTier = 'Competitive' | 'Standard' | 'Unknown';
 export type UiThemePreset = 'demon' | 'futuristic' | 'ghost' | 'pink';
+export type OperatingMode = 'Gaming' | 'Efficiency';
 export type PerformanceProfile = 'Eco' | 'Balanced' | 'Performance';
 export type GamingModeState =
   | 'Inactive'
@@ -103,6 +104,7 @@ export interface AppSettings {
   theme: 'dark' | 'light';
   uiTheme: UiThemePreset;
   launchOnStartup: boolean;
+  operatingMode: OperatingMode;
   defaultPerformanceProfile: PerformanceProfile;
   defaultActivationMode: ActivationMode;
   refreshIntervalMs: number;
@@ -196,6 +198,7 @@ export interface SystemMetricsSample {
 export interface DatabaseHealthReport {
   dbPath: string;
   schemaVersion: number;
+  dbSizeBytes: number;
   integrityOk: boolean;
   integrityMessage: string;
   corruptionRecovered: boolean;
@@ -241,6 +244,8 @@ export interface ForegroundFocusInfo {
 
 export interface OverlayWindowPayload {
   status: OverlayStatus;
+  operatingMode: OperatingMode;
+  efficiencyActiveCount: number;
   settings: OverlaySettings;
   metrics: SystemMetricsSample;
   activeGameName: string | null;
@@ -251,6 +256,8 @@ export interface OverlayWindowPayload {
 
 export interface CockpitStatusPayload {
   gamingModeState: GamingModeState;
+  operatingMode: OperatingMode;
+  efficiencyActiveCount: number;
   activeGame: GameEntry | null;
   detectedGame: DetectedGameInfo | null;
   foregroundApp: ForegroundFocusInfo | null;

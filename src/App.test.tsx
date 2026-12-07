@@ -307,4 +307,46 @@ describe('Achlys Mode Phase 2 UI', () => {
       expect(screen.getByText(/Overlay hidden \(Disabled\)/i)).toBeTruthy();
     });
   });
+
+  it('switches to Light Mode (Efficiency), activates Eco throttling, and compacts settings DB', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Light Mode (Efficiency)' })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Light Mode (Efficiency)' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Light Mode Session' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Activate Light Mode' })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Activate Light Mode' }));
+    await waitFor(() => {
+      expect(screen.getByText(/Efficiency Scope:/i)).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Restore System State' })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore System State' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Activate Light Mode' })).toBeTruthy();
+    });
+
+    // Return operating mode to Gaming cleanly before DB compaction test
+    const modeGroup = screen.getByRole('group', { name: 'Operating Mode' });
+    fireEvent.click(within(modeGroup).getByRole('button', { name: 'Gaming Mode' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Activate Gaming Mode' })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Settings' })[0]);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Compact Database' })).toBeTruthy();
+      expect(screen.getByText(/Settings-only store/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Compact Database' }));
+    await waitFor(() => {
+      expect(screen.getByText(/Compacted settings-only database:/i)).toBeTruthy();
+    });
+  });
 });

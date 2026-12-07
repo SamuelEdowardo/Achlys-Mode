@@ -52,6 +52,7 @@ function defaultPreviewStore(): PreviewStore {
       theme: 'dark',
       uiTheme: 'demon',
       launchOnStartup: false,
+      operatingMode: 'Gaming',
       defaultPerformanceProfile: 'Balanced',
       defaultActivationMode: 'Manual',
       refreshIntervalMs: 1000,
@@ -237,8 +238,12 @@ function previewInspectExecutable(exePath: string): ExecutableInspection {
 function buildPreviewCockpit(store: PreviewStore): CockpitStatusPayload {
   const activeGame = store.games.find((g) => g.id === store.activeGameId) ?? null;
   const tier: SafetyTier = activeGame?.safetyTier ?? 'Standard';
+  const efficiencyCount =
+    store.gamingModeState === 'Active' && store.appSettings.operatingMode === 'Efficiency' ? 4 : 0;
   return {
     gamingModeState: store.gamingModeState,
+    operatingMode: store.appSettings.operatingMode,
+    efficiencyActiveCount: efficiencyCount,
     activeGame,
     detectedGame: null,
     foregroundApp: null,
@@ -610,9 +615,30 @@ export const achlysApi = {
     const store = readPreviewStore();
     return {
       dbPath: '%LOCALAPPDATA%\\AchlysMode\\data\\achlys.db',
-      schemaVersion: 4,
+      schemaVersion: 5,
+      dbSizeBytes: 36864,
       integrityOk: true,
-      integrityMessage: 'Preview storage active (SQLite runs in Tauri desktop backend)',
+      integrityMessage: 'Settings-only preview store (SQLite runs in Tauri desktop backend)',
+      corruptionRecovered: false,
+      recoveryNotice: null,
+      lastBackupPath: store.lastBackupPath,
+    };
+  },
+
+  async compactDatabase(): Promise<DatabaseHealthReport> {
+    if (isTauriRuntime()) {
+      return invoke<DatabaseHealthReport>('compact_database');
+    }
+    const store = readPreviewStore();
+    store.auditLogs = store.auditLogs.slice(0, 10);
+    store.sessionLogs = [];
+    writePreviewStore(store);
+    return {
+      dbPath: '%LOCALAPPDATA%\\AchlysMode\\data\\achlys.db',
+      schemaVersion: 5,
+      dbSizeBytes: 28672,
+      integrityOk: true,
+      integrityMessage: 'Settings-only preview store compacted cleanly',
       corruptionRecovered: false,
       recoveryNotice: null,
       lastBackupPath: store.lastBackupPath,
@@ -688,12 +714,18 @@ export const achlysApi = {
         startedAt: store.sessionStartedAt ?? ended.toISOString(),
         endedAt: ended.toISOString(),
         durationSeconds,
-        profileUsed: game
-          ? `${game.safetyTier} / ${game.performanceProfile}`
-          : `Standard / ${store.appSettings.defaultPerformanceProfile}`,
-        resourceSummary: 'Manual/preview session; no Windows sensor samples recorded',
+        profileUsed:
+          store.appSettings.operatingMode === 'Efficiency'
+            ? 'Efficiency / Standard / Eco'
+            : game
+              ? `${game.safetyTier} / ${game.performanceProfile}`
+              : `Standard / ${store.appSettings.defaultPerformanceProfile}`,
+        resourceSummary:
+          store.appSettings.operatingMode === 'Efficiency'
+            ? 'Light Mode (Efficiency) preview session recorded in memory'
+            : 'Manual/preview session; no Windows sensor samples recorded',
       });
-      store.sessionLogs = store.sessionLogs.slice(0, 50);
+      store.sessionLogs = store.sessionLogs.slice(0, 25);
       store.gamingModeState = 'Inactive';
       store.activeGameId = null;
       store.sessionId = null;
@@ -790,6 +822,8 @@ export const achlysApi = {
     const cockpit = buildPreviewCockpit(store);
     return {
       status: cockpit.overlayStatus,
+      operatingMode: store.appSettings.operatingMode,
+      efficiencyActiveCount: cockpit.efficiencyActiveCount,
       settings: store.overlaySettings,
       metrics: cockpit.latestMetrics,
       activeGameName: cockpit.activeGame?.displayName ?? null,
